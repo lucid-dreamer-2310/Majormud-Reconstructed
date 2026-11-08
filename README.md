@@ -2,7 +2,13 @@
 
 This repository contains the reconstructed x64 MajorMUD game module and its
 small WGS-compatible TCP host. Build outputs are `wgserver` and `wccmmud`.
-Start the host with the reconstructed module and bundled converted game tables:
+For a source checkout, run every build, conversion and packaging command from
+the repository root. Follow [REBUILD_AND_RELEASE.md](REBUILD_AND_RELEASE.md)
+to build the WGS host and game module. For a prebuilt release archive, extract
+it and run the command in its `README.txt` from the extracted archive directory.
+
+After a source build, start the host with the reconstructed module and bundled
+converted game tables:
 
 ```powershell
 .\wgserver.exe --dll .\wccmmud.dll --dat-dir .\dats\v1.11p --bind 127.0.0.1 --port 2323

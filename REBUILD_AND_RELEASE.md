@@ -1,7 +1,7 @@
 # Build and release
 
-Build commands run from the repository root. Generated output stays under
-`build/` and is not committed.
+Every command in this guide assumes the current directory is the repository
+root. Generated output stays under `build/` and is not committed.
 
 ## Windows x64
 
