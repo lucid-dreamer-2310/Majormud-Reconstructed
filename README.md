@@ -30,5 +30,6 @@ and macOS build instructions, packaging, and release workflow details.
 - `server/wgs/` — the WGS-compatible TCP host.
 - `server/dats/v1.11p/` — converted runtime game tables.
 - `server/build/` — platform build and release packaging scripts.
+- `server/tools/` — verified DAT-to-SQLite conversion tooling.
 
 The reconstructed runtime remains an in-progress compatibility implementation.
