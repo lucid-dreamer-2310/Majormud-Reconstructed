@@ -1,0 +1,51 @@
+name: macOS release package
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing vX.Y.Z tag on main
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  macos-arm64:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+      - name: Validate tag and install build tools
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          git show-ref --verify --quiet "refs/tags/$TAG"
+          git fetch origin main
+          git merge-base --is-ancestor "$(git rev-list -n 1 "refs/tags/$TAG")" origin/main
+          brew install ninja sqlite
+      - name: Build and package macOS arm64
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          bash server/build/macos.sh build-release/macos
+          ./build-release/macos/wgserver --help
+          python3 server/build/package_release.py macos-server --tag "$TAG" \
+            --bin-dir build-release/macos --output-dir dist
+      - name: Verify and upload to the existing draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 server/build/package_release.py verify dist/*.zip
+          gh release upload "$TAG" dist/*.zip --clobber

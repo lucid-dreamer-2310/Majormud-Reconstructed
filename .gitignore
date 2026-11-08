@@ -1,0 +1,7 @@
+/build/
+/state/
+*.log
+*.user
+*.suo
+**/__pycache__/
+*.pyc
