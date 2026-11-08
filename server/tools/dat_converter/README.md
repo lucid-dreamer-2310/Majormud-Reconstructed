@@ -10,7 +10,8 @@ ABI. It needs Python 3, Git, and Visual Studio 2022 Build Tools with the C++
 workload. It downloads and builds the driver in ignored `build/tools/wbtrv32/`;
 the driver and original DAT files are never committed to this repository.
 
-Run from the repository root:
+Every command in this guide assumes the current directory is the repository
+root. Run:
 
 ```powershell
 .\server\tools\Convert-MajorMudDats.ps1 `
