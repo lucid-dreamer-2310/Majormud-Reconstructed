@@ -17,6 +17,22 @@ Install CMake 3.20 or newer, Ninja, and an x64 MinGW-w64 compiler, then run:
 .\server\build\windows.ps1 -BuildDirectory build\windows
 ```
 
+### Windows content editor
+
+The optional self-contained WPF editor lets a hoster safely update existing
+items and known monsters without modifying raw SQLite BLOBs. Build it with the
+.NET 8 SDK:
+
+```powershell
+.\server\build\content_editor.ps1
+.\build\content-editor\MajorMUD Content Editor.exe
+```
+
+Stop `wgserver` before saving content, open the active `dats\v1.11p` folder in
+the editor, and restart the host after saving. See
+[`server/tools/content_editor/README.md`](server/tools/content_editor/README.md)
+for the supported fields, backups, and limitations.
+
 Start the local host:
 
 ```powershell
@@ -85,7 +101,8 @@ For a local release archive, first build the platform and then run:
 
 ```powershell
 python server/build/package_release.py windows-server --tag v0.1.0 `
-  --bin-dir build/windows --runtime-dir C:/path/to/mingw64/bin --output-dir build/dist
+  --bin-dir build/windows --runtime-dir C:/path/to/mingw64/bin `
+  --content-editor-dir build/content-editor --output-dir build/dist
 ```
 
 On Linux, copy the `libsqlite3.so.0` used by `wccmmud.so` into the build folder

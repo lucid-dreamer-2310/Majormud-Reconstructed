@@ -1,5 +1,8 @@
 /build/
 /state/
+**/bin/
+**/obj/
+server/dats/**/backups/
 *.log
 *.user
 *.suo

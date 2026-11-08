@@ -46,6 +46,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build self-contained Windows content editor
+        shell: pwsh
+        run: >-
+          dotnet publish server/tools/content_editor/MajorMUD.ContentEditor.csproj
+          --configuration Release --runtime win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=None -p:DebugSymbols=false --output build-release/content-editor
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -67,7 +77,7 @@ jobs:
           done
           ./build-release/windows/wgserver.exe --help
           python server/build/package_release.py windows-server --tag "$TAG" \
-            --bin-dir build-release/windows --output-dir dist
+            --bin-dir build-release/windows --content-editor-dir build-release/content-editor --output-dir dist
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
@@ -94,7 +104,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake g++ libsqlite3-dev ninja-build
           bash server/build/linux.sh build-release/linux
-          cp "$(ldd build-release/linux/wccmmud.so | awk '/libsqlite3\.so\.0/{print $3}')" build-release/linux/libsqlite3.so.0
+          sqlite_path="$(ldd build-release/linux/wccmmud.so | awk '/libsqlite3\.so\.0/{print $3}')"
+          cp "$sqlite_path" build-release/linux/libsqlite3.so.0
           ./build-release/linux/wgserver --help
           python server/build/package_release.py linux-server --tag "$TAG" \
             --bin-dir build-release/linux --runtime-dir build-release/linux --output-dir dist
@@ -133,6 +144,7 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
-          options=(--verify-tag --draft --title "MajorMUD Reconstructed $TAG" --notes-file server/build/RELEASE_NOTES.md)
+          options=(--verify-tag --draft --title "MajorMUD Reconstructed $TAG" \
+            --notes-file server/build/RELEASE_NOTES.md)
           if [[ "$PRERELEASE" == true ]]; then options+=(--prerelease); fi
           gh release create "$TAG" dist/*.zip dist/SHA256SUMS.txt "${options[@]}"
