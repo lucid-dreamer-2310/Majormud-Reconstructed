@@ -10,6 +10,10 @@ ABI. It needs Python 3, Git, and Visual Studio 2022 Build Tools with the C++
 workload. It downloads and builds the driver in ignored `build/tools/wbtrv32/`;
 the driver and original DAT files are never committed to this repository.
 
+Before running the downloaded `Convert-MajorMudDats.ps1`, unblock it in File
+Explorer: right-click the file, choose **Properties**, select **Unblock** in the
+**Security** section of the **General** tab, then choose **Apply**.
+
 Every command in this guide assumes the current directory is the repository
 root. Run:
 

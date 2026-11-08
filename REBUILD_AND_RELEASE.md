@@ -5,6 +5,12 @@ root. Generated output stays under `build/` and is not committed.
 
 ## Windows x64
 
+Before running a downloaded PowerShell script, unblock it in File Explorer:
+right-click `server\build\windows.ps1`, choose **Properties**, select
+**Unblock** in the **Security** section of the **General** tab, then choose
+**Apply**. Repeat this for `server\tools\Convert-MajorMudDats.ps1` before using
+the DAT converter.
+
 Install CMake 3.20 or newer, Ninja, and an x64 MinGW-w64 compiler, then run:
 
 ```powershell
