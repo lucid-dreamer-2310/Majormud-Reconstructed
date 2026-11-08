@@ -102,7 +102,8 @@
                     <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                   </Grid.RowDefinitions>
                   <Label Grid.Row="0" Grid.Column="0" Content="Record ID" />
-                  <TextBox Grid.Row="0" Grid.Column="1" IsReadOnly="True" Text="{Binding SelectedRecord.Number}" />
+                  <TextBox Grid.Row="0" Grid.Column="1" IsReadOnly="True"
+                           Text="{Binding SelectedRecord.Number, Mode=OneWay}" />
                   <Label Grid.Row="0" Grid.Column="2" Content="Name" />
                   <TextBox Grid.Row="0" Grid.Column="3"
                            Text="{Binding SelectedRecord.Name, UpdateSourceTrigger=PropertyChanged}" />
