@@ -1,0 +1,17 @@
+BasedOnStyle: LLVM
+SortIncludes: Never
+BreakStringLiterals: true
+ReflowComments: true
+# Keep opening braces on a new line and class members beneath indented access labels.
+# .clang-tidy checks that control statements have braces in the first place.
+Language: Cpp
+UseTab: Never
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 120
+BreakBeforeBraces: Allman
+IndentAccessModifiers: true
+AllowShortBlocksOnASingleLine: Never
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false

@@ -1,0 +1,317 @@
+{
+  "format": "MajorMUD Btrieve-to-SQLite conversion v1",
+  "converter": "MBBSEmu wbtrv32",
+  "driver_revision": "c357abcbbc940a31c6077f45981c092524d8c233",
+  "driver_sha256": "9a34ca3ebdce9f3a9cd1963e2680d79ca201632d1a6a6b717d41d83120b72872",
+  "tables": [
+    {
+      "source": "wccacts2.dat",
+      "source_bytes": 167936,
+      "source_sha256": "3783fd839a6a0c937c73b1661e052c9b8a05a6d9b9b86c2247d000215b24581f",
+      "sqlite": "wccacts2.db",
+      "btrieve": {
+        "version": "v6",
+        "page_size": 4096,
+        "record_count": 64
+      },
+      "converted": {
+        "record_count": 64,
+        "record_length": 1010,
+        "physical_record_length": 1012,
+        "page_size": 4096,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 1,
+        "records_sha256": "9b76671126a0935d23c7582d27cd6dfc516d397c46b8341d43e46665077defd0",
+        "sqlite_sha256": "ee23cba7b9d322c98a23a3f775bf0a0130490e55d1eb2984def294bc783ded7d"
+      }
+    },
+    {
+      "source": "wccbank2.dat",
+      "source_bytes": 24576,
+      "source_sha256": "791e01ae4f763a58e3cf76ebe7eeac25fb7697865e0ce9684bdfab70fef87e17",
+      "sqlite": "wccbank2.db",
+      "btrieve": {
+        "version": "v6",
+        "page_size": 4096,
+        "record_count": 0
+      },
+      "converted": {
+        "record_count": 0,
+        "record_length": 76,
+        "physical_record_length": 86,
+        "page_size": 4096,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 2,
+        "records_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sqlite_sha256": "e5a2faa48d7832d11d8fc2c2b0afbc581e9e986560e7fd4848a089c60a41872f"
+      }
+    },
+    {
+      "source": "wccclas2.dat",
+      "source_bytes": 40960,
+      "source_sha256": "4e00e4bf83929a18917d99e3157458f117fcdeda8883e580c2bccdc19059cc62",
+      "sqlite": "wccclas2.db",
+      "btrieve": {
+        "version": "v6",
+        "page_size": 4096,
+        "record_count": 15
+      },
+      "converted": {
+        "record_count": 15,
+        "record_length": 156,
+        "physical_record_length": 158,
+        "page_size": 4096,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 1,
+        "records_sha256": "a75956ac5452573eb3366f581d89e42d447037948b3d56bf2b93e683b02185f6",
+        "sqlite_sha256": "39a2d8459677542a488b1d7c4dc139ea02383f6b39ccc82b82f193d66eed45c2"
+      }
+    },
+    {
+      "source": "wccgang2.dat",
+      "source_bytes": 28672,
+      "source_sha256": "4958ba43716400ab8a3e4e5951917c8682d6e382dfa82dd2ac0402a85af5ec7c",
+      "sqlite": "wccgang2.db",
+      "btrieve": {
+        "version": "v6",
+        "page_size": 4096,
+        "record_count": 0
+      },
+      "converted": {
+        "record_count": 0,
+        "record_length": 256,
+        "physical_record_length": 266,
+        "page_size": 4096,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 2,
+        "records_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sqlite_sha256": "50555934bdb7f6e929558625ee72128fa97589889b83958507a3553cba4e51bb"
+      }
+    },
+    {
+      "source": "wccitem2.dat",
+      "source_bytes": 2719744,
+      "source_sha256": "eeb5ab56de19e11effa29c9843117e2b21eeeb791c537d067e927e2d75c14f85",
+      "sqlite": "wccitem2.db",
+      "btrieve": {
+        "version": "v5",
+        "page_size": 4096,
+        "record_count": 1950
+      },
+      "converted": {
+        "record_count": 1950,
+        "record_length": 1072,
+        "physical_record_length": 1072,
+        "page_size": 4096,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 1,
+        "records_sha256": "97c8488f1a6b89a854883ed5bb4c5702dcf207d12013d4ccb927628db12906f0",
+        "sqlite_sha256": "2823a85b8d01f790691a65a17b5af2a128b158eb73f968346cac2d1bc5e8faed"
+      }
+    },
+    {
+      "source": "wccitow2.dat",
+      "source_bytes": 81920,
+      "source_sha256": "f3e1b258af75746578ae922dc7ff4856ea282de7d6f094ee520c71974873eba3",
+      "sqlite": "wccitow2.db",
+      "btrieve": {
+        "version": "v6",
+        "page_size": 4096,
+        "record_count": 134
+      },
+      "converted": {
+        "record_count": 134,
+        "record_length": 72,
+        "physical_record_length": 82,
+        "page_size": 4096,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 3,
+        "records_sha256": "d102df54f1dd6949294edfd076d21777db54f507b236641d9dafca65a3f4f735",
+        "sqlite_sha256": "c0378ad2be79e4e5f0cc990af1eff8daff0217eef55db0a5cdcafd83aa8ec16c"
+      }
+    },
+    {
+      "source": "wccknms2.dat",
+      "source_bytes": 1078272,
+      "source_sha256": "c793f0e977f55289ac0b455608dd807d7bdb9df2249ec3658a0a871ae32dbaa4",
+      "sqlite": "wccknms2.db",
+      "btrieve": {
+        "version": "v6",
+        "page_size": 1536,
+        "record_count": 1101
+      },
+      "converted": {
+        "record_count": 1101,
+        "record_length": 756,
+        "physical_record_length": 758,
+        "page_size": 1536,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 1,
+        "records_sha256": "293caefbd19a7dd76cf36c8ca8bc922b7211b4d900f4b2e8ece99089b7d1b1a9",
+        "sqlite_sha256": "5ae63da37053446bedd8430360432ce6d43152528bf954d5f37ccb4c9b7d269a"
+      }
+    },
+    {
+      "source": "wccmp002.dat",
+      "source_bytes": 56500224,
+      "source_sha256": "bbbb456971fc8eb73db5665f4f13c3c452b3a81b20834ced0e2744dab2b73a50",
+      "sqlite": "wccmp002.db",
+      "btrieve": {
+        "version": "v6",
+        "page_size": 4096,
+        "record_count": 26720
+      },
+      "converted": {
+        "record_count": 26720,
+        "record_length": 1544,
+        "physical_record_length": 1546,
+        "page_size": 4096,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 1,
+        "records_sha256": "1b4a0f7f9d85b55f9dfc9acd35ca59ad2c249f69b5608570553d891ef4371ae0",
+        "sqlite_sha256": "8c694806b56cc07deae50711d313e2e37e85497db5e539443c6c3b02a612cadd"
+      }
+    },
+    {
+      "source": "wccmsg2.dat",
+      "source_bytes": 1220608,
+      "source_sha256": "20391aa9762b7af19cc67987971725b65d9f3e5ace866c8365abfedcad98a38f",
+      "sqlite": "wccmsg2.db",
+      "btrieve": {
+        "version": "v6",
+        "page_size": 4096,
+        "record_count": 3867
+      },
+      "converted": {
+        "record_count": 3867,
+        "record_length": 256,
+        "physical_record_length": 258,
+        "page_size": 4096,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 1,
+        "records_sha256": "5e28d685c416f5e6d686c005d5b0253cdfaf553d4a4522f199c9d55c4953761c",
+        "sqlite_sha256": "2bad153abf94404a33e67019f31986f1a1c7c258e349f94b644aed99cfc4eda0"
+      }
+    },
+    {
+      "source": "wccrace2.dat",
+      "source_bytes": 40960,
+      "source_sha256": "f67d6c35abef2a3646d44073241bd7c72de0b41792baa7f4fef77499472dfd50",
+      "sqlite": "wccrace2.db",
+      "btrieve": {
+        "version": "v6",
+        "page_size": 4096,
+        "record_count": 13
+      },
+      "converted": {
+        "record_count": 13,
+        "record_length": 126,
+        "physical_record_length": 128,
+        "page_size": 4096,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 1,
+        "records_sha256": "9baac9923ac501d6d5853464a9e405ece6327285371b5c909cd010424b5ece67",
+        "sqlite_sha256": "00746602e9122a5e4aaaf00ed8d53f6c14bdc408d9a031d6caebe5fa3abd1d5e"
+      }
+    },
+    {
+      "source": "wccshop2.dat",
+      "source_bytes": 143360,
+      "source_sha256": "78e824623d323d09641b4dc0cf98bf3800ec291830c870d3a990b890646b341c",
+      "sqlite": "wccshop2.db",
+      "btrieve": {
+        "version": "v6",
+        "page_size": 4096,
+        "record_count": 178
+      },
+      "converted": {
+        "record_count": 178,
+        "record_length": 504,
+        "physical_record_length": 506,
+        "page_size": 4096,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 1,
+        "records_sha256": "03af32b1b9932597c80291fa786f78c0f0b0cb74b59008caca2a6b4e0c31db03",
+        "sqlite_sha256": "729a6ea961f98330c39551c5389bc66057d232d2d8c9c315e5065f3bd26a8caf"
+      }
+    },
+    {
+      "source": "wccspel2.dat",
+      "source_bytes": 466944,
+      "source_sha256": "8e4d35ba2ba9bcfc584de8d798723e1db7431422aed44f5690948615af2dfd31",
+      "sqlite": "wccspel2.db",
+      "btrieve": {
+        "version": "v6",
+        "page_size": 4096,
+        "record_count": 1379
+      },
+      "converted": {
+        "record_count": 1379,
+        "record_length": 260,
+        "physical_record_length": 262,
+        "page_size": 4096,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 1,
+        "records_sha256": "e5a17acbc857d9505dfeb9068d555616efb3a9dfa9e8b9a038bfe7f26c2068ff",
+        "sqlite_sha256": "01cf1967b422e0103b039947ea4a135e07cf9a70241d65e9306f4f50bd3d3d6d"
+      }
+    },
+    {
+      "source": "wcctext2.dat",
+      "source_bytes": 7583744,
+      "source_sha256": "6f7881cc76d0d015344a3cf06ed9c56ae78b745c1c2be2a7cdfacf46496c83b4",
+      "sqlite": "wcctext2.db",
+      "btrieve": {
+        "version": "v6",
+        "page_size": 2048,
+        "record_count": 3468
+      },
+      "converted": {
+        "record_count": 3468,
+        "record_length": 24,
+        "physical_record_length": 30,
+        "page_size": 2048,
+        "variable_length_records": true,
+        "sqlite_schema_version": 3,
+        "key_segments": 1,
+        "records_sha256": "bd278b6211c5ead0e670738e2c5e506133ea308ce798ace9ce301fbb341f0586",
+        "sqlite_sha256": "97b5e9a55e3aeedf2d1a3ceb5ccc6d394035be2326e9f83dc1220256bbf4bcde"
+      }
+    },
+    {
+      "source": "wccuser2.dat",
+      "source_bytes": 24576,
+      "source_sha256": "c7a2f0c4fe5e5ab029d91ec12738f9fd6361c14414e3f13c6b7537dc09ef5689",
+      "sqlite": "wccuser2.db",
+      "btrieve": {
+        "version": "v5",
+        "page_size": 4096,
+        "record_count": 0
+      },
+      "converted": {
+        "record_count": 0,
+        "record_length": 2028,
+        "physical_record_length": 2036,
+        "page_size": 4096,
+        "variable_length_records": false,
+        "sqlite_schema_version": 3,
+        "key_segments": 3,
+        "records_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sqlite_sha256": "1086c4a883e5c428aed411565027aca2336f89654f84ea68fb30e14d7e6e72af"
+      }
+    }
+  ],
+  "errors": []
+}

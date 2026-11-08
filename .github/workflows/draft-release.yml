@@ -1,0 +1,138 @@
+name: Draft release packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing vX.Y.Z tag on main
+        required: true
+        type: string
+      prerelease:
+        description: Mark the draft as a prerelease
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+      - name: Validate the release tag
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          git show-ref --verify --quiet "refs/tags/$TAG"
+          git fetch origin main
+          tag_commit="$(git rev-list -n 1 "refs/tags/$TAG")"
+          git merge-base --is-ancestor "$tag_commit" origin/main
+
+  windows:
+    needs: validate
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+      - name: Build and package Windows x64
+        shell: msys2 {0}
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          cmake -S server -B build-release/windows -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-release/windows --parallel 2
+          for name in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
+            cp "/ucrt64/bin/$name" build-release/windows/
+          done
+          ./build-release/windows/wgserver.exe --help
+          python server/build/package_release.py windows-server --tag "$TAG" \
+            --bin-dir build-release/windows --output-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  linux:
+    needs: validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and package Linux x64
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ libsqlite3-dev ninja-build
+          bash server/build/linux.sh build-release/linux
+          cp "$(ldd build-release/linux/wccmmud.so | awk '/libsqlite3\.so\.0/{print $3}')" build-release/linux/libsqlite3.so.0
+          ./build-release/linux/wgserver --help
+          python server/build/package_release.py linux-server --tag "$TAG" \
+            --bin-dir build-release/linux --runtime-dir build-release/linux --output-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  draft-release:
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-x64'
+          path: dist
+          merge-multiple: true
+      - name: Verify archives and write checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 server/build/package_release.py verify dist/*.zip
+          (cd dist && sha256sum ./*.zip > SHA256SUMS.txt)
+      - name: Create a draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          options=(--verify-tag --draft --title "MajorMUD Reconstructed $TAG" --notes-file server/build/RELEASE_NOTES.md)
+          if [[ "$PRERELEASE" == true ]]; then options+=(--prerelease); fi
+          gh release create "$TAG" dist/*.zip dist/SHA256SUMS.txt "${options[@]}"
