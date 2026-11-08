@@ -52,6 +52,21 @@ docker build -f server/build/Dockerfile -t majormud-reconstructed .
 docker run --rm -p 2323:2323 -v majormud-state:/var/lib/majormud majormud-reconstructed
 ```
 
+## Convert original DAT files
+
+Windows users with an authorized DAT set can use the included converter. It
+downloads and builds the pinned open-source WBTRV32 driver, then writes verified
+SQLite databases to a new output directory:
+
+```powershell
+.\server\tools\Convert-MajorMudDats.ps1 `
+  -DatDirectory 'C:\path\to\DAT Files V1.11p' `
+  -OutputDirectory build\converted-v111p
+```
+
+See [the converter documentation](server/tools/dat_converter/README.md) for
+requirements, safety checks and limitations.
+
 ## Release archives
 
 The manual **Draft release packages** workflow builds Windows and Linux, checks
