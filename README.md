@@ -16,12 +16,13 @@ converted game tables:
 
 Prebuilt Windows and Linux archives are prepared by the manual release
 workflow. They contain the host, module, converted runtime tables and required
-runtime libraries, so players do not need a compiler or SDK. Extract an archive
-and run the command in its `README.txt`.
+runtime libraries, so players do not need a compiler or SDK. The Windows archive
+also contains the Wayfarer client and the offline content editor. Extract an
+archive and run the command in its `README.txt`.
 
 The original Worldgroup server, original DLL, original DAT files, reverse
-engineering evidence, test captures and client are deliberately kept out of
-this public runtime repository. Development and behavior-reconstruction work
+engineering evidence, and test captures are deliberately kept out of this
+public runtime repository. Development and behavior-reconstruction work
 continues in the separate MajorMUD repository.
 
 ## Build from source
@@ -38,5 +39,25 @@ and macOS build instructions, packaging, and release workflow details.
 - `server/build/` — platform build and release packaging scripts.
 - `server/tools/` — verified DAT-to-SQLite conversion tooling.
 - `server/tools/content_editor/` — Windows WPF editor for runtime items and known monsters.
+- `client/` — Wayfarer Windows WPF client, terminal parser, atlas, and local checks.
+
+## Reconstruction status
+
+This is a playable, in-progress compatibility runtime—not the original
+Worldgroup server or original MajorMUD DLL. It currently provides an x64 WGS
+host, reconstructed game module, converted V1.11p runtime tables, Windows
+content editor, and Wayfarer client.
+
+As of 2026-11-08, the private reconstruction ledger records **595 of 803 DLL
+methods verified (74.1%)** and **208 methods still draft**. This is the
+conservative native-method coverage measure: it is not a percentage of
+gameplay completeness, an estimate of remaining time, or a guarantee that every
+caller and host integration path has been exercised. Remaining work focuses on
+original-behavior comparisons, incomplete callers, and runtime integration.
+
+The public runtime repository intentionally excludes the original DLL,
+Worldgroup files, original DATs, private evidence, credentials, and captures.
+Use the release notes and issue tracker for public-facing changes and known
+runtime limitations.
 
 The reconstructed runtime remains an in-progress compatibility implementation.

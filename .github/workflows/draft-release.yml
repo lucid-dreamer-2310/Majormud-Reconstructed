@@ -48,7 +48,9 @@ jobs:
           python-version: '3.12'
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: |
+            8.0.x
+            9.0.x
       - name: Build self-contained Windows content editor
         shell: pwsh
         run: >-
@@ -56,6 +58,13 @@ jobs:
           --configuration Release --runtime win-x64 --self-contained true
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
           -p:DebugType=None -p:DebugSymbols=false --output build-release/content-editor
+      - name: Build self-contained Wayfarer client
+        shell: pwsh
+        run: >-
+          dotnet publish client/Wayfarer.Wpf/Wayfarer.Wpf.csproj
+          --configuration Release --runtime win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=None -p:DebugSymbols=false --output build-release/wayfarer
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -77,7 +86,8 @@ jobs:
           done
           ./build-release/windows/wgserver.exe --help
           python server/build/package_release.py windows-server --tag "$TAG" \
-            --bin-dir build-release/windows --content-editor-dir build-release/content-editor --output-dir dist
+            --bin-dir build-release/windows --content-editor-dir build-release/content-editor \
+            --wayfarer-dir build-release/wayfarer --output-dir dist
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
