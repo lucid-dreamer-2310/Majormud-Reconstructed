@@ -37,5 +37,6 @@ and macOS build instructions, packaging, and release workflow details.
 - `server/dats/v1.11p/` — converted runtime game tables.
 - `server/build/` — platform build and release packaging scripts.
 - `server/tools/` — verified DAT-to-SQLite conversion tooling.
+- `server/tools/content_editor/` — Windows WPF editor for runtime items and known monsters.
 
 The reconstructed runtime remains an in-progress compatibility implementation.
