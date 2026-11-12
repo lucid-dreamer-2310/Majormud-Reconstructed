@@ -1405,6 +1405,21 @@ std::int32_t GameRuntime::genrdn(std::int32_t first, std::int32_t second)
     return random_.genrdn(first, second);
 }
 
+namespace
+{
+// The main menu's E (Enter the Realm) and P choices: the first word's first byte, as mainMenuInput reads it.
+bool isEnterChoice(const std::string &line)
+{
+    const auto start = line.find_first_not_of(" \t");
+    if (start == std::string::npos)
+    {
+        return false;
+    }
+    const auto letter = std::toupper(static_cast<unsigned char>(line[start]));
+    return letter == 'E' || letter == 'P';
+}
+} // namespace
+
 void GameRuntime::handleLogin(Session &session, const std::string &line)
 {
     switch (session.state)
@@ -1427,56 +1442,20 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
         const auto found = characters_.find(session.account);
         if (found != characters_.end())
         {
-            session.character = found->second;
-            auto host = commandHost(&session, true);
-            if (loadSharedPlayer(*world_, session.nativeSlot, *this, host) == 0)
+            loadLoginCharacter(session);
+            if (world_->settings.showMainMenu)
             {
-                throw NativeDependencyError("Saved player record could not be loaded");
-            }
-            session.character->native.delay = 0;
-            // The saved player carries the account sex create_player copied.
-            session.commandState.accountSex = session.character->native.sex;
-            applyNative(session);
-            beginGamePolling(session);
-            // 00406ef4 establishes active local state even after a menu/cancel.
-            session.commandState.host.substateAt1C = 0x82;
-            session.state = LoginState::playing;
-            // Full native account/key/capacity/FSD entry remains unbound here.
-            session.character->native.flagsAt700 |= 0x2000u;
-            session.commandState.customStatline = session.character->customStatline;
-            session.output += "\r\nWelcome back, " + session.character->name + ".\r\n";
-            // 00406f00..00406f3e: mode is a BYTE, tournament marker a WORD.
-            if (world_->settings.combatRoomPolicy == 2)
-            {
-                session.output += terminalText(session_entry_text::tournamentEnabled);
-                if (session.character->native.publicValueAt706 == 0)
-                {
-                    session.character->native.mapNumber = 1;
-                    session.character->native.roomNumber = 0xe0;
-                    // Rendering builds a peer view from the host profile.
-                    applyNative(session);
-                }
-            }
-            showRoom(session);
-            appendPrompt(session);
-            std::string pending;
-            if ((session.commandState.host.flagsAt00 & 0x4000u) == 0)
-            {
-                pending = session_entry_text::erasePrompt;
-                announceRealmEntry(session, session.character->native.name, pending);
-            }
-            // 00406fbd: check_kill_user(nullptr, actual user), after the notice
-            // and before the final alphabetical index refresh.
-            auto deathHost = commandHost(&session, true);
-            (void)checkLifecycleDeath(*world_, session.nativeSlot, *this, deathHost);
-            applyBackgroundPlayers();
-            // 00406fca refreshes after the ordinary accepted-entry output.
-            rebuildSharedUserIndex(session, pending);
-            if (session.commandState.finalReroll)
-            {
-                finishFinalReroll(session);
+                auto host = commandHost(&session, true);
+                session.state = LoginState::mainMenu;
+                session.nativeMenuFlow = true;
+                session.loginMainMenu = true;
                 session.commandState.host.substateAt1C = 0x38;
+                std::string menu;
+                displaySharedMainMenu(*world_, session.nativeSlot, host, menu);
+                host.emit(session.nativeSlot, menu);
+                return;
             }
+            enterRealmAfterLogin(session);
         }
         else
         {
@@ -1720,6 +1699,20 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
     case LoginState::mainMenu:
     {
         auto host = commandHost(&session, true);
+        if (session.loginMainMenu && characters_.count(session.account) != 0 && isEnterChoice(line))
+        {
+            // Native enterGame needs WGS full-screen and account services that are not reconstructed;
+            // the host login path performs the realm entry instead.
+            session.loginMainMenu = false;
+            session.nativeMenuFlow = false;
+            if (session.reloadOnEnter)
+            {
+                session.reloadOnEnter = false;
+                loadLoginCharacter(session);
+            }
+            enterRealmAfterLogin(session);
+            return;
+        }
         try
         {
             if (handleSharedMainMenuInput(*world_, line, *this, host) == 0)
@@ -1735,6 +1728,11 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
         if (session.character && session.character->native.bbsName[0])
         {
             applyNative(session);
+        }
+        if (session.loginMainMenu && session.state == LoginState::closing)
+        {
+            // X left the module after the quit saved the player: keep the saved record, not the cleared one.
+            restoreSavedCharacter(session);
         }
         return;
     }
@@ -1847,6 +1845,95 @@ void GameRuntime::feedStatEditor(Session &session, std::string_view bytes)
     if (session.commandState.host.substateAt1C == 0x38)
     {
         session.state = LoginState::closing;
+    }
+}
+
+// The native game left the realm (WG substate 0x38, the module's main menu). The standalone host closes the
+// session, unless character.show_main_menu keeps a player who was playing at the [MAJORMUD]: prompt.
+void GameRuntime::leaveRealm(Session &session)
+{
+    if (world_->settings.showMainMenu && session.state == LoginState::playing &&
+        characters_.count(session.account) != 0)
+    {
+        session.state = LoginState::mainMenu;
+        session.nativeMenuFlow = true;
+        session.loginMainMenu = true;
+        session.reloadOnEnter = true;
+        restoreSavedCharacter(session);
+        return;
+    }
+    session.state = LoginState::closing;
+}
+
+// The native quit saved the player and then tears down the active record. While the player stays in the main
+// menu the cached character must hold the saved record, because runtime-state saves write every cached character.
+void GameRuntime::restoreSavedCharacter(Session &session)
+{
+    if (!session.character)
+    {
+        return;
+    }
+    if (const auto *saved = playerStore_->find(session.account))
+    {
+        session.character->native = *saved;
+    }
+}
+
+void GameRuntime::loadLoginCharacter(Session &session)
+{
+    session.character = characters_.at(session.account);
+    auto host = commandHost(&session, true);
+    if (loadSharedPlayer(*world_, session.nativeSlot, *this, host) == 0)
+    {
+        throw NativeDependencyError("Saved player record could not be loaded");
+    }
+    session.character->native.delay = 0;
+    // The saved player carries the account sex create_player copied.
+    session.commandState.accountSex = session.character->native.sex;
+    applyNative(session);
+}
+
+void GameRuntime::enterRealmAfterLogin(Session &session)
+{
+    beginGamePolling(session);
+    // 00406ef4 establishes active local state even after a menu/cancel.
+    session.commandState.host.substateAt1C = 0x82;
+    session.state = LoginState::playing;
+    // Full native account/key/capacity/FSD entry remains unbound here.
+    session.character->native.flagsAt700 |= 0x2000u;
+    session.commandState.customStatline = session.character->customStatline;
+    session.output += "\r\nWelcome back, " + session.character->name + ".\r\n";
+    // 00406f00..00406f3e: mode is a BYTE, tournament marker a WORD.
+    if (world_->settings.combatRoomPolicy == 2)
+    {
+        session.output += terminalText(session_entry_text::tournamentEnabled);
+        if (session.character->native.publicValueAt706 == 0)
+        {
+            session.character->native.mapNumber = 1;
+            session.character->native.roomNumber = 0xe0;
+            // Rendering builds a peer view from the host profile.
+            applyNative(session);
+        }
+    }
+    showRoom(session);
+    appendPrompt(session);
+    std::string pending;
+    if ((session.commandState.host.flagsAt00 & 0x4000u) == 0)
+    {
+        pending = session_entry_text::erasePrompt;
+        announceRealmEntry(session, session.character->native.name, pending);
+    }
+    // 00406fbd: check_kill_user(nullptr, actual user), after the notice
+    // and before the final alphabetical index refresh.
+    auto deathHost = commandHost(&session, true);
+    (void)checkLifecycleDeath(*world_, session.nativeSlot, *this, deathHost);
+    applyBackgroundPlayers();
+    // 00406fca refreshes after the ordinary accepted-entry output.
+    rebuildSharedUserIndex(session, pending);
+    if (session.commandState.finalReroll)
+    {
+        finishFinalReroll(session);
+        session.commandState.host.substateAt1C = 0x38;
     }
 }
 
@@ -2819,10 +2906,10 @@ PlayerCommandHost GameRuntime::commandHost(Session *sender, bool preserveSenderN
             playerStore_->save(session.character->native, session.commandState.customStatline);
         }
     };
-    host.close = [peers](int user)
+    host.close = [this, peers](int user)
     {
-        peers.at(user)->state = LoginState::closing;
         peers.at(user)->commandState.host.substateAt1C = 0x38;
+        leaveRealm(*peers.at(user));
     };
     host.execute = [this, peers](int user, const std::string &text)
     {
@@ -3081,7 +3168,7 @@ void GameRuntime::handleCommand(Session &session, const std::string &line, bool 
                 }
                 if (session.commandState.host.substateAt1C == 0x38)
                 {
-                    session.state = LoginState::closing;
+                    leaveRealm(session);
                 }
                 return;
             }
@@ -3132,7 +3219,7 @@ void GameRuntime::handleCommand(Session &session, const std::string &line, bool 
     }
     if (session.commandState.host.substateAt1C == 0x38)
     {
-        session.state = LoginState::closing;
+        leaveRealm(session);
     }
     if (blocked)
     {

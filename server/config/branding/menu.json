@@ -1,0 +1,8 @@
+{
+  "title": "\u001b[1;33mMain Menu\u001b[0m",
+  "prompt": "\u001b[1;37mMain Menu (M,X): \u001b[0m",
+  "items": [
+    { "key": "M", "label": "MajorMUD", "action": "majormud" },
+    { "key": "X", "label": "Exit", "action": "exit", "message": "\r\nThanks for visiting. Goodbye!" }
+  ]
+}

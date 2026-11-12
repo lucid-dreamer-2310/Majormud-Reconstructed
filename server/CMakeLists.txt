@@ -33,10 +33,10 @@ endforeach()
 # from wccmmud_readable, including prompt, status, secondary stats, and combat.
 add_library(wccmmud_runtime SHARED
     game/majormud/runtime/character_stat_validation.cpp
-    game/majormud/runtime/dat_store.cpp
     game/majormud/runtime/fsd_form.cpp
-    game/majormud/runtime/sqlite_record_reader.cpp
     game/majormud/runtime/stat_editor_form.cpp
+    game/majormud/runtime/dat_store.cpp
+    game/majormud/runtime/sqlite_record_reader.cpp
     game/majormud/runtime/update_logical_source.cpp
     game/majormud/runtime/startup_update_session.cpp
     game/majormud/runtime/game_runtime.cpp
@@ -96,13 +96,6 @@ set_target_properties(wccmmud_runtime PROPERTIES
     OUTPUT_NAME wccmmud
     PREFIX "")
 
-# Linux release archives keep SQLite beside the module and do not require a
-# compiler runtime on the user's system. Windows and macOS use system SQLite.
-if(UNIX AND NOT APPLE)
-    target_link_options(wccmmud_runtime PRIVATE -static-libgcc -static-libstdc++)
-    set_target_properties(wccmmud_runtime PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN")
-endif()
-
 # Explicitly requested behavior verification. These checks exercise the real
 # command adapters with controlled mutable records; they do not change native
 # code or the shipped content. Off for normal game/server builds.
@@ -154,6 +147,13 @@ if(WCCMMUD_BUILD_BEHAVIOR_CHECKS)
     set_tests_properties(behavior.monster-duel PROPERTIES LABELS "behavior;oracle" TIMEOUT 30)
     add_executable(character_editor_check tests/character_editor_check.cpp)
     target_link_libraries(character_editor_check PRIVATE wccmmud_check_runtime)
+    add_executable(fsd_form_check tests/fsd_form_check.cpp)
+    target_link_libraries(fsd_form_check PRIVATE wccmmud_check_runtime)
+    add_test(NAME behavior.fsd-editor-original
+        COMMAND fsd_form_check
+            "${CMAKE_CURRENT_SOURCE_DIR}/../reconstruction/evidence/fsd-editor-2026-11-10/original-editor-capture.tsv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../reconstruction/evidence/fsd-editor-2026-11-10/original-editor-exit-capture.tsv")
+    set_tests_properties(behavior.fsd-editor-original PROPERTIES LABELS "behavior;oracle" TIMEOUT 30)
     add_executable(character_appearance_check tests/character_appearance_check.cpp)
     target_link_libraries(character_appearance_check PRIVATE wccmmud_readable)
     add_test(NAME behavior.character-appearance COMMAND character_appearance_check "${CMAKE_BINARY_DIR}/character-appearance.json")
@@ -1148,6 +1148,11 @@ target_link_libraries(generator_create_spell_check PRIVATE wccmmud_check_runtime
     target_link_libraries(user_ability_original_check PRIVATE wccmmud_readable)
     add_executable(player_abilities_original_check tests/player_abilities_original_check.cpp)
     target_link_libraries(player_abilities_original_check PRIVATE wccmmud_readable)
+    file(GLOB SMALL_ROOT_RUNNERS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/small_roots/*.cpp)
+    add_executable(small_drafts_original_check tests/small_drafts_original_check.cpp ${SMALL_ROOT_RUNNERS})
+    target_link_libraries(small_drafts_original_check PRIVATE wccmmud_readable)
+    add_executable(player_knockdown_original_check tests/player_knockdown_original_check.cpp)
+    target_link_libraries(player_knockdown_original_check PRIVATE wccmmud_readable)
     add_executable(user_presence_original_check tests/user_presence_original_check.cpp)
     target_link_libraries(user_presence_original_check PRIVATE wccmmud_readable)
     add_executable(monster_abilities_original_check tests/monster_abilities_original_check.cpp)
@@ -1568,10 +1573,16 @@ target_link_libraries(generator_create_spell_check PRIVATE wccmmud_check_runtime
         set_tests_properties(behavior.autoplay PROPERTIES LABELS "behavior;oracle" TIMEOUT 30)
         add_test(NAME behavior.hangup-slot-reload COMMAND hangup_slot_reload_check "${CMAKE_BINARY_DIR}/hangup-slot-reload.json")
         set_tests_properties(behavior.hangup-slot-reload PROPERTIES LABELS "behavior;oracle" TIMEOUT 30)
+        # The offline-gang cases refuse to reuse an evidence directory; clear the build-tree one
+        # before each CTest run (manual evidence runs keep the guard).
+        add_test(NAME behavior.quarter2.clean
+            COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_BINARY_DIR}/quarter2-report.json.offline-gang")
+        set_tests_properties(behavior.quarter2.clean PROPERTIES FIXTURES_SETUP quarter2-report)
         add_test(NAME behavior.quarter2
             COMMAND quarter2_behavior_check
                 "${WCCMMUD_TEST_DATA_DIR}"
                 "${CMAKE_BINARY_DIR}/quarter2-report.json")
+        set_tests_properties(behavior.quarter2 PROPERTIES FIXTURES_REQUIRED quarter2-report)
         add_test(NAME behavior.character-editor
             COMMAND character_editor_check "${WCCMMUD_TEST_DATA_DIR}"
                 "${CMAKE_BINARY_DIR}/character-editor-report.json")
@@ -1801,7 +1812,7 @@ target_link_libraries(generator_create_spell_check PRIVATE wccmmud_check_runtime
     endif()
 endif()
 
-add_executable(wgserver wgs/wgserver.cpp)
+add_executable(wgserver wgs/wgserver.cpp wgs/host_menu.cpp)
 target_compile_features(wgserver PRIVATE cxx_std_17)
 target_include_directories(wgserver PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/game/majormud/runtime")
@@ -1811,9 +1822,6 @@ else()
     target_link_libraries(wgserver PRIVATE ${CMAKE_DL_LIBS})
 endif()
 set_target_properties(wgserver PROPERTIES CXX_EXTENSIONS OFF)
-if(UNIX AND NOT APPLE)
-    target_link_options(wgserver PRIVATE -static-libgcc -static-libstdc++)
-endif()
 
 # The preserved V1.11p binary is a 32-bit PE module. Its first loading
 # milestone is resolving legacy imports before any WGSERVER behavior is

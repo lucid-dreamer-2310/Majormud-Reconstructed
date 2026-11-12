@@ -11,8 +11,15 @@ After a source build, start the host with the reconstructed module and bundled
 converted game tables:
 
 ```powershell
-.\wgserver.exe --dll .\wccmmud.dll --dat-dir .\dats\v1.11p --bind 127.0.0.1 --port 2323
+.\wgserver.exe --dll .\wccmmud.dll --dat-dir .\dats\v1.11p --settings .\gameplay.ini `
+  --splash .\branding\splash.ans --menu .\branding\menu.json --bind 127.0.0.1 --port 2323
 ```
+
+`gameplay.ini` holds the game settings ([reference](server/config/gameplay-settings.md)). The `branding`
+folder holds the board's splash screen and a small menu tree (MajorMUD and Exit) that callers see before
+the game; edit them to brand your board ([how](server/config/branding/README.md)). The release's
+`gameplay.ini` turns on `show_main_menu`, so after login players see the original MajorMUD entry screen
+with its version line and `[MAJORMUD]:` prompt. In a source checkout these files are under `server/config`.
 
 Prebuilt Windows and Linux archives are prepared by the manual release
 workflow. They contain the host, module, converted runtime tables and required
@@ -37,7 +44,7 @@ and macOS build instructions, packaging, and release workflow details.
 - `server/dats/v1.11p/` — converted runtime game tables.
 - `server/build/` — platform build and release packaging scripts.
 - `server/tools/` — verified DAT-to-SQLite conversion tooling.
-- `editor/` — Windows content editor package (Nightmare Redux on the SQLite tables; see [editor/README.md](editor/README.md)).
+- `nightmare-redux/` — Nightmare Redux, syntax53's MajorMUD database editor, packaged for the SQLite tables; see [nightmare-redux/README.md](nightmare-redux/README.md).
 - `status/` — published reconstruction-method inventory and coverage snapshot.
 
 ## Reconstruction status

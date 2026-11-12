@@ -98,12 +98,12 @@ python3 server/build/package_release.py linux-server --tag v0.1.0 \
   --bin-dir build/linux --runtime-dir build/linux --output-dir build/dist
 ```
 
-The Windows content editor (Nightmare Redux on the SQLite tables) is staged and
-packaged separately; see [editor/README.md](editor/README.md):
+Nightmare Redux (syntax53's editor, on the SQLite tables) is staged and packaged
+separately; see [nightmare-redux/README.md](nightmare-redux/README.md):
 
 ```powershell
-.\editor\build.ps1 -OutputDirectory build\editor
-python server/build/package_release.py windows-editor --tag v0.1.0 --bin-dir build/editor --output-dir build/dist
+.\nightmare-redux\build.ps1 -OutputDirectory build\nightmare-redux
+python server/build/package_release.py windows-nightmare-redux --tag v0.1.0 --bin-dir build/nightmare-redux --output-dir build/dist
 ```
 
 `package_release.py verify build/dist/*.zip` verifies manifests and content

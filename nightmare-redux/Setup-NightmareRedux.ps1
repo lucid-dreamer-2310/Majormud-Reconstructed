@@ -1,4 +1,4 @@
-# One-time setup for the content editor (Nightmare Redux on the converted SQLite game tables).
+# One-time setup for Nightmare Redux on the converted SQLite game tables.
 #  1. Downloads Microsoft's Visual Basic 6.0 SP6 Cumulative Update from microsoft.com, checks its hash
 #     and signature, and extracts the four VB6 controls the editor needs (nothing is installed).
 #  2. Registers the editor's controls with the 32-bit regsvr32 (needs administrator rights).
@@ -32,7 +32,7 @@ try
     $missing = $MicrosoftControls | Where-Object { -not (Test-Path (Join-Path $PSScriptRoot $_)) }
     if ($missing)
     {
-        $work = Join-Path ([IO.Path]::GetTempPath()) ('content-editor-' + [Guid]::NewGuid())
+        $work = Join-Path ([IO.Path]::GetTempPath()) ('nightmare-redux-' + [Guid]::NewGuid())
         New-Item -ItemType Directory $work | Out-Null
         $msi = Join-Path $work 'VB60SP6-KB2708437-x86-ENU.msi'
         Write-Host 'Downloading the Visual Basic 6.0 SP6 Cumulative Update from microsoft.com'

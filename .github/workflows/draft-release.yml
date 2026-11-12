@@ -76,7 +76,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  windows-editor:
+  windows-nightmare-redux:
     needs: validate
     runs-on: windows-2022
     steps:
@@ -86,17 +86,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build and package the content editor
+      - name: Build and package Nightmare Redux
         shell: pwsh
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          .\editor\build.ps1 -OutputDirectory build-release\editor -WorkDirectory build-release\editor-work
-          python server/build/package_release.py windows-editor --tag "$env:TAG" `
-            --bin-dir build-release/editor --output-dir dist
+          .\nightmare-redux\build.ps1 -OutputDirectory build-release\nightmare-redux -WorkDirectory build-release\nmr-work
+          python server/build/package_release.py windows-nightmare-redux --tag "$env:TAG" `
+            --bin-dir build-release/nightmare-redux --output-dir dist
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-editor-x86
+          name: windows-nightmare-redux-x86
           path: dist/*.zip
           if-no-files-found: error
           retention-days: 1
@@ -133,7 +133,7 @@ jobs:
           retention-days: 1
 
   draft-release:
-    needs: [windows, windows-editor, linux]
+    needs: [windows, windows-nightmare-redux, linux]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -17,17 +17,19 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 DAT_DIRECTORY = ROOT / "server/dats/v1.11p"
+CONFIG_DIRECTORY = ROOT / "server/config"
+BRANDING_FILES = ("splash.ans", "menu.json", "README.md")
 WINDOWS_RUNTIME = ("libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll")
 KINDS = {
     "windows-server": ("majormud-server-windows-x64", ".zip"),
     "linux-server": ("majormud-server-linux-x64", ".zip"),
     "macos-server": ("majormud-server-macos-arm64", ".zip"),
-    "windows-editor": ("majormud-content-editor-windows-x86", ".zip"),
+    "windows-nightmare-redux": ("majormud-nightmare-redux-windows-x86", ".zip"),
 }
-EDITOR_FILES = (
+NIGHTMARE_REDUX_FILES = (
     "nightmare_redux.exe", "NMRTaskBar.ocx", "exlimiter.ocx", "PAln32.dll", "lltmmudxp.dll",
     "ability.mdb", "license.txt", "readme.rtf", "NMR-CHANGELOG.md", "wbtrv32.dll",
-    "wbtrv32-LICENSE.txt", "Setup-ContentEditor.ps1",
+    "wbtrv32-LICENSE.txt", "Setup-NightmareRedux.ps1",
 )
 
 
@@ -46,11 +48,11 @@ def source_commit() -> str:
 
 def inputs(kind: str, binary_directory: Path, runtime_directory: Path | None) -> dict[str, Path]:
     files: dict[str, Path] = {}
-    if kind == "windows-editor":
-        for name in EDITOR_FILES:
+    if kind == "windows-nightmare-redux":
+        for name in NIGHTMARE_REDUX_FILES:
             files[name] = binary_directory / name
-        files["CONTENT-EDITOR.md"] = ROOT / "editor/README.md"
-    binary_names = () if kind == "windows-editor" else (
+        files["NIGHTMARE-REDUX.md"] = ROOT / "nightmare-redux/README.md"
+    binary_names = () if kind == "windows-nightmare-redux" else (
         ("wgserver.exe", "wccmmud.dll")
         if kind == "windows-server"
         else ("wgserver", "wccmmud.dylib")
@@ -68,6 +70,11 @@ def inputs(kind: str, binary_directory: Path, runtime_directory: Path | None) ->
             raise ValueError("Linux packaging requires --runtime-dir containing libsqlite3.so.0")
         files["libsqlite3.so.0"] = runtime_directory / "libsqlite3.so.0"
 
+    if kind != "windows-nightmare-redux":
+        files["gameplay-settings.md"] = CONFIG_DIRECTORY / "gameplay-settings.md"
+        for name in BRANDING_FILES:
+            files[f"branding/{name}"] = CONFIG_DIRECTORY / "branding" / name
+
     databases = sorted(DAT_DIRECTORY.glob("*.db"))
     if len(databases) != 14:
         raise ValueError(f"Expected 14 converted SQLite tables, found {len(databases)}")
@@ -78,31 +85,38 @@ def inputs(kind: str, binary_directory: Path, runtime_directory: Path | None) ->
 
 
 def instructions(kind: str) -> bytes:
-    if kind == "windows-editor":
+    if kind == "windows-nightmare-redux":
         lines = [
-            "MajorMUD content editor (Nightmare Redux v1.8.4 on the converted SQLite tables)",
+            "Nightmare Redux v1.8.4 on the converted MajorMUD SQLite tables",
             "",
             "1. Extract this archive to a permanent folder.",
-            "2. Unblock and run Setup-ContentEditor.ps1 (asks for administrator rights once).",
+            "2. Unblock and run Setup-NightmareRedux.ps1 (asks for administrator rights once).",
             "3. Run nightmare_redux.exe.",
             "",
             "Nightmare Redux is the work of syntax53 and its contributors:",
             "https://github.com/syntax53/Nightmare-Redux",
-            "What was changed for this package, and credits: CONTENT-EDITOR.md.",
+            "What was changed for this package, and credits: NIGHTMARE-REDUX.md.",
         ]
         return ("\n".join(lines) + "\n").encode("utf-8")
     if kind == "windows-server":
-        command = ".\\wgserver.exe --dll .\\wccmmud.dll --dat-dir .\\dats\\v1.11p --bind 127.0.0.1 --port 2323"
+        command = (".\\wgserver.exe --dll .\\wccmmud.dll --dat-dir .\\dats\\v1.11p --settings .\\gameplay.ini "
+                   "--splash .\\branding\\splash.ans --menu .\\branding\\menu.json --bind 127.0.0.1 --port 2323")
     elif kind == "linux-server":
-        command = "./wgserver --dll ./wccmmud.so --dat-dir ./dats/v1.11p --bind 127.0.0.1 --port 2323"
+        command = ("./wgserver --dll ./wccmmud.so --dat-dir ./dats/v1.11p --settings ./gameplay.ini "
+                   "--splash ./branding/splash.ans --menu ./branding/menu.json --bind 127.0.0.1 --port 2323")
     elif kind == "macos-server":
-        command = "./wgserver --dll ./wccmmud.dylib --dat-dir ./dats/v1.11p --bind 127.0.0.1 --port 2323"
+        command = ("./wgserver --dll ./wccmmud.dylib --dat-dir ./dats/v1.11p --settings ./gameplay.ini "
+                   "--splash ./branding/splash.ans --menu ./branding/menu.json --bind 127.0.0.1 --port 2323")
     else:
         raise ValueError(f"Unsupported package kind: {kind}")
     lines = [
         "MajorMUD reconstruction release bundle",
         "",
         command,
+        "",
+        "Game settings: gameplay.ini (see gameplay-settings.md). Restart the server after editing.",
+        "Your board's splash screen and menu: branding/ (see branding/README.md).",
+        "Leave out --splash and --menu to go straight to the game's login.",
         "",
         "This is the reconstructed game and host, not the original Worldgroup 3.30 server or stock DLL.",
         "Use test credentials for the reconstructed localhost login.",
@@ -113,9 +127,20 @@ def instructions(kind: str) -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
+def release_settings() -> bytes:
+    # The repository file keeps the host defaults that the behavior checks rely on; a release shows the game's
+    # own entry screen after login.
+    text = (CONFIG_DIRECTORY / "gameplay.ini").read_bytes()
+    if text.count(b"show_main_menu = false") != 1:
+        raise ValueError("gameplay.ini must contain one 'show_main_menu = false' line")
+    return text.replace(b"show_main_menu = false", b"show_main_menu = true")
+
+
 def archive_entries(kind: str, binary_directory: Path, runtime_directory: Path | None) -> dict[str, bytes | Path]:
     entries: dict[str, bytes | Path] = dict(inputs(kind, binary_directory, runtime_directory))
     entries["README.txt"] = instructions(kind)
+    if kind != "windows-nightmare-redux":
+        entries["gameplay.ini"] = release_settings()
     missing = [str(value) for value in entries.values() if isinstance(value, Path) and not value.is_file()]
     if missing:
         raise FileNotFoundError("Missing release inputs: " + ", ".join(missing))

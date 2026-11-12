@@ -133,6 +133,10 @@ class GameRuntime final : public RandomSource
                 std::shared_ptr<CharacterProfile> character;
                 PlayerRecord menuPlayer{}; // Stable native zero record after final death.
                 bool nativeMenuFlow = false;
+                // The native main menu was shown after login (character.show_main_menu).
+                bool loginMainMenu = false;
+                // The player quit to the main menu; E reloads the saved character first.
+                bool reloadOnEnter = false;
                 // The Worldgroup form editor while the character editor is open.
                 std::shared_ptr<StatEditorSession> statEditor;
                 bool fighting = false;
@@ -159,6 +163,10 @@ class GameRuntime final : public RandomSource
         }
         PlayerCommandHost commandHost(Session *sender = nullptr, bool preserveSenderNative = false);
         void beginGamePolling(Session &session);
+        void loadLoginCharacter(Session &session);
+        void leaveRealm(Session &session);
+        void restoreSavedCharacter(Session &session);
+        void enterRealmAfterLogin(Session &session);
         void beginNameValidation(Session &session);
         void rebuildSharedUserIndex(Session &session, std::string &pendingOutput);
         void announceRealmEntry(Session &session, std::string_view name, std::string &pendingOutput);
