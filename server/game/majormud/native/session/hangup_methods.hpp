@@ -38,6 +38,11 @@ class HangupRuntime : public BufferedGameOutput,
         virtual void tellGame(int excludedUser, std::int32_t argument2, std::uint8_t argument3,
                               std::uint8_t argument4) = 0;
         virtual void checkKillUser(PlayerRecord &player, int user) = 0;
+        // 004091ac. Defaults to cleanup_when_user_leaves over this runtime.
+        virtual void cleanupWhenUserLeaves(int user)
+        {
+            cleanup_when_user_leaves(user, *this, *this);
+        }
         virtual void rebuildActiveUserOrder() = 0;
         virtual void setRuntimeState(int user, std::uint8_t state) = 0;
 };

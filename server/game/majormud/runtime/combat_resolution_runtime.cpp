@@ -922,7 +922,7 @@ void MonsterCombatAdapter::distributeExperience(int sourceUser, std::uint32_t am
                             // same fatal galfree boundary if no allocation replaces it.
                             if (pair == incomingRegisterData_)
                             {
-                                std::abort();
+                                native_fatal("galfree of distribute_experience's static EDI (00416ab9)");
                             }
                             std::free(pair);
                         }

@@ -59,6 +59,16 @@ class MonsterGenerationRuntime : public RoomRecords,
         virtual void appendMonsterArrivalFormat(std::string_view format, std::string_view first,
                                                 std::string_view second) = 0;
         virtual void logMonsterGeneration(std::string_view text) = 0;
+
+        // Verified children, reached through default virtuals so a check can record them.
+        virtual std::uint32_t generationUniqueNumber(UniqueMonsterNumberState &state, RecordDatabase &database);
+        virtual const char *generationRandomName(std::uint32_t textBlock, const char *baseName, RandomNameState &state,
+                                                 TextBlockTable &blocks);
+        virtual bool generationAddLogical(ItemRecord *item, std::uint32_t monster, RecordDatabase &database);
+        virtual int generationAddToRoom(RoomRecord *room, std::uint32_t roomNumber, std::uint32_t map,
+                                        std::uint32_t monster);
+        virtual void generationEntryMovement(std::uint32_t roomNumber, std::uint32_t map);
+        virtual void generationCreateSpell(std::uint32_t spell, const KnownMonsterRecord &known, MonsterRecord &active);
 };
 
 // 00424361. Native argument order and wildcard values are preserved.

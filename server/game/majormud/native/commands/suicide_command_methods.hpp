@@ -19,6 +19,8 @@ class SuicideCommandRuntime : public CommitSuicideRuntime
         virtual const CommitSuicideSettings &suicideSettings() const = 0;
         virtual void setHostSubstate(int user, std::int32_t substate) = 0;
         virtual void enableSecretEcho(char mask, std::size_t maximumLength) = 0;
+        // 0046e968, reached from cmd_suicide; the default runs commit_suicide with this runtime's state.
+        virtual std::uint32_t commitSuicide(int user);
 };
 
 std::uint32_t cmd_suicide(PlayerRecord &player, std::int32_t commandMode, RoomRecords &rooms, TextPrimitives &text,

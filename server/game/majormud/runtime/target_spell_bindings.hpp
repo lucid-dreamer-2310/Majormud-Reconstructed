@@ -118,6 +118,12 @@ class RoomTargetSpellBindings final : public PlayerTargetCastRuntime,
         {
             return diagnosticMode(user) == 1;
         }
+        bool removeItemFromRoomSlots(std::uint32_t roomNumber, std::uint32_t mapNumber,
+                                     std::uint32_t itemNumber) override
+        {
+            ItemTargetCastRuntime &self = *this;
+            return remove_item_from_room_slots(roomNumber, mapNumber, itemNumber, self, world_, self);
+        }
         std::string_view abilityName(std::uint16_t ability) const override
         {
             if (ability >= originalAbilityNames.size())
@@ -345,7 +351,7 @@ bool RoomCommandAdapter::castMonsterTarget(const SpellRecord *s, int user, std::
 std::uint32_t RoomCommandAdapter::castItemTarget(const SpellRecord *s, int user, std::uint32_t item, bool fromItem)
 {
     RoomTargetSpellBindings bindings(*this, world_);
-    return cast_item_target(s, user, item, fromItem, world_.messages, world_, bindings);
+    return cast_item_target(s, user, item, fromItem, bindings);
 }
 
 class SharedCastCommandBindings final : public CastCommandRuntime

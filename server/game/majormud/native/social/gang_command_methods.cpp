@@ -15,12 +15,13 @@ constexpr auto clearGreen = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
 constexpr auto yellow = "\x1b[[\x1b[0;33m| \b \b \b \b]";
 constexpr auto clearRed = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
                           "\x1b[[\x1b[1;31m| \b \b \b \b]";
+// PROMOTE and DEMOTE prefix their syntax line with the plain bright-red sequence (004888d8).
+constexpr auto brightRed = "\x1b[[\x1b[1;31;40m| \b \b \b \b \b]";
 
+// One native prf("<prefix>%s<suffix>", name).
 void appendNamed(GangCommandRuntime &runtime, std::string_view prefix, const char *name, std::string_view suffix)
 {
-    runtime.append(prefix);
-    runtime.append(name);
-    runtime.append(suffix);
+    runtime.append(std::string(prefix) + std::string(name) + std::string(suffix));
 }
 
 bool loadOfflinePlayer(const char *suppliedName, PlayerRecord &player, RecordDatabase &database, TextPrimitives &text)
@@ -297,6 +298,13 @@ std::uint32_t cmd_disband(PlayerRecord *player, GangCache &gangs, TextPrimitives
 std::uint32_t cmd_promote(PlayerRecord *player, GangCache &gangs, RecordDatabase &database, TextPrimitives &text,
                           GangRankRuntime &runtime)
 {
+    return cmd_promote(
+        player, [&](const char *name) { return gangs.get_gang_data(name); }, database, text, runtime);
+}
+
+std::uint32_t cmd_promote(PlayerRecord *player, const std::function<GangRecord *(const char *)> &lookup,
+                          RecordDatabase &database, TextPrimitives &text, GangRankRuntime &runtime)
+{
     runtime.beginPromoteLog();
     if (!player)
     {
@@ -305,7 +313,7 @@ std::uint32_t cmd_promote(PlayerRecord *player, GangCache &gangs, RecordDatabase
     const int user = runtime.currentUser();
     if (runtime.argumentCount() == 1)
     {
-        runtime.append(clearRed);
+        runtime.append(brightRed);
         runtime.append("Syntax: PROMOTE {user name}\r");
         runtime.tell_user(user);
         runtime.endPromoteLog();
@@ -317,7 +325,7 @@ std::uint32_t cmd_promote(PlayerRecord *player, GangCache &gangs, RecordDatabase
         return 1;
     }
 
-    auto *gang = gangs.get_gang_data(player->gangNameAt6C8);
+    auto *gang = lookup(player->gangNameAt6C8);
     if (!gang || text.sameas(gang->leader, player->name) == 0)
     {
         runtime.endPromoteLog();
@@ -370,7 +378,7 @@ std::uint32_t cmd_promote(PlayerRecord *player, GangCache &gangs, RecordDatabase
     PlayerRecord member{};
     if (!loadOfflinePlayer(runtime.argument(1), member, database, text))
     {
-        runtime.append(clearRed);
+        runtime.append(brightRed);
         runtime.append("Syntax: PROMOTE {user name}\r");
         return 1; // Native path leaves the buffered syntax text unsent.
     }
@@ -398,6 +406,13 @@ std::uint32_t cmd_promote(PlayerRecord *player, GangCache &gangs, RecordDatabase
 std::uint32_t cmd_demote(PlayerRecord *player, GangCache &gangs, RecordDatabase &database, TextPrimitives &text,
                          GangRankRuntime &runtime)
 {
+    return cmd_demote(
+        player, [&](const char *name) { return gangs.get_gang_data(name); }, database, text, runtime);
+}
+
+std::uint32_t cmd_demote(PlayerRecord *player, const std::function<GangRecord *(const char *)> &lookup,
+                         RecordDatabase &database, TextPrimitives &text, GangRankRuntime &runtime)
+{
     if (!player)
     {
         return 0;
@@ -405,7 +420,7 @@ std::uint32_t cmd_demote(PlayerRecord *player, GangCache &gangs, RecordDatabase 
     const int user = runtime.currentUser();
     if (runtime.argumentCount() == 1)
     {
-        runtime.append(clearRed);
+        runtime.append(brightRed);
         runtime.append("Syntax: DEMOTE {user name}\r");
         runtime.tell_user(user);
         return 1;
@@ -415,7 +430,7 @@ std::uint32_t cmd_demote(PlayerRecord *player, GangCache &gangs, RecordDatabase 
         return 1;
     }
 
-    auto *gang = gangs.get_gang_data(player->gangNameAt6C8);
+    auto *gang = lookup(player->gangNameAt6C8);
     if (!gang || text.sameas(gang->leader, player->name) == 0)
     {
         return 1;
@@ -457,7 +472,7 @@ std::uint32_t cmd_demote(PlayerRecord *player, GangCache &gangs, RecordDatabase 
     PlayerRecord member{};
     if (!loadOfflinePlayer(runtime.argument(1), member, database, text))
     {
-        runtime.append(clearRed);
+        runtime.append(brightRed);
         runtime.append("Syntax: DEMOTE {user name}\r");
         return 1;
     }

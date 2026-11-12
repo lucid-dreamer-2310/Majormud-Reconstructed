@@ -148,7 +148,7 @@ class RoomItemUseBindings final : public UseCommandRuntime,
         {
             return room_.userCanUseSpell(p, spell);
         }
-        std::uint32_t cmdLook(PlayerRecord &p) override
+        std::uint32_t cmdLook(PlayerRecord &p, std::int32_t) override
         {
             return room_.command(p, 0x0e);
         }

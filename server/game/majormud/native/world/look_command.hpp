@@ -5,6 +5,8 @@
 namespace wccmmud
 {
 
+struct LookCommandServices;
+
 // Descriptions, action-target resolution and room-entry policy remain separate
 // untranslated methods. Their callbacks make the reconstructed LOOK control
 // flow usable without pretending those other methods are finished.
@@ -37,6 +39,15 @@ class LookCommandRuntime : public RoomBroadcast, public UserOutput, public RoomC
         virtual void display_monster_desc(std::uint32_t number) = 0;
         virtual void display_item_desc(std::uint32_t number) = 0;
         virtual void prf_prompt(int user) = 0;
+        // Verified children, separable so a controlled check can record them; the defaults call the production
+        // methods (defined with the services below).
+        virtual bool lookCanSee(int user, const PlayerRecord &player, LookCommandServices &services);
+        virtual bool lookInAutocombat(int user, const LookCommandServices &services);
+        virtual std::int32_t lookMatchCombatTarget(int user, const char *query, std::int32_t &targetType,
+                                                   LookCommandServices &services);
+        virtual std::uint8_t lookSpecialCommand(int user, std::uint32_t block, LookCommandServices &services);
+        virtual int lookNameMatches(const char *query, const char *name, LookCommandServices &services);
+        virtual const MessageRecord *lookMessage(std::uint32_t number, LookCommandServices &services);
 };
 struct LookCommandServices
 {

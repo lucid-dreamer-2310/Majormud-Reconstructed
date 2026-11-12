@@ -576,6 +576,8 @@ class ExperienceDistributionRuntime : public PlayerRecords
         virtual int terminalCount() const = 0;
         virtual void addExperience(int user, std::uint32_t amount, bool display) = 0;
         virtual void displayAutocombatBroken(int user, bool display) = 0;
+        // Verified child 0044c8c2, separable so a check can record it; the default calls kill_autocombat.
+        virtual void killAutocombat(int user, bool clampEnergy, AutocombatState &combat);
 };
 void distribute_experience(int sourceUser, std::uint32_t amount, int targetUser, std::uint32_t targetMonster,
                            std::uint32_t roomNumber, std::uint32_t mapNumber, AutocombatState &combat,

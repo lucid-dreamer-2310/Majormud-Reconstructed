@@ -59,8 +59,10 @@ void logInsertRetry(const MonsterRecord &pending, int pass, RecordDatabase &data
     KnownMonsterRecord owner{};
     if (database.dfaAcqLock(&owner, sizeof owner, &collision.templateId, sizeof collision.templateId, 0, 5, 0))
     {
-        runtime.logMonsterGeneration("\t\t" + std::string(owner.name) + " currently owns Active Number " +
-                                     std::to_string(owner.number) + "\n");
+        // MMLog("\t\t%s currently owns Active Number %s\n", spr("%lu", owner number), owner name): the original
+        // passes the number first, so it fills the first %s.
+        runtime.logMonsterGeneration("\t\t" + std::to_string(owner.number) + " currently owns Active Number " +
+                                     std::string(owner.name) + "\n");
     }
     else
     {
@@ -153,6 +155,40 @@ void appendArrival(const MonsterRecord &monster, const KnownMonsterRecord &known
     runtime.append("\r");
 }
 } // namespace
+
+std::uint32_t MonsterGenerationRuntime::generationUniqueNumber(UniqueMonsterNumberState &state,
+                                                             RecordDatabase &database)
+{
+    return get_unique_active_monster_number(state, database, *this);
+}
+
+const char *MonsterGenerationRuntime::generationRandomName(std::uint32_t textBlock, const char *baseName,
+                                                           RandomNameState &state, TextBlockTable &blocks)
+{
+    return get_random_name(textBlock, baseName, state, blocks, *this);
+}
+
+bool MonsterGenerationRuntime::generationAddLogical(ItemRecord *item, std::uint32_t monster, RecordDatabase &database)
+{
+    return add_logical_to_monster(item, monster, database, *this);
+}
+
+int MonsterGenerationRuntime::generationAddToRoom(RoomRecord *room, std::uint32_t roomNumber, std::uint32_t map,
+                                                  std::uint32_t monster)
+{
+    return add_monster_to_room(room, roomNumber, map, monster, *this);
+}
+
+void MonsterGenerationRuntime::generationEntryMovement(std::uint32_t roomNumber, std::uint32_t map)
+{
+    display_entry_movement(0x0b, roomNumber, map, *this, *this);
+}
+
+void MonsterGenerationRuntime::generationCreateSpell(std::uint32_t spell, const KnownMonsterRecord &known,
+                                                     MonsterRecord &active)
+{
+    dispatch_monster_spell(spell, 1, known, active, -1, nullptr, *this, *this);
+}
 
 // 00424361.
 std::uint32_t generate_monster(std::uint32_t roomNumber, std::uint32_t mapNumber, std::int32_t group,
@@ -336,7 +372,7 @@ std::uint32_t generate_monster(std::uint32_t roomNumber, std::uint32_t mapNumber
         known->dirtyAt1BC = 1;
     }
 
-    monster.number = get_unique_active_monster_number(state.uniqueNumbers, database, runtime);
+    monster.number = runtime.generationUniqueNumber(state.uniqueNumbers, database);
     if (monster.number == 0)
     {
         if (known->gameLimitAtA6 != 0)
@@ -404,7 +440,7 @@ std::uint32_t generate_monster(std::uint32_t roomNumber, std::uint32_t mapNumber
 
         // Native reloads the number after RNG, even when it changed to zero.
         auto *item = runtime.itemForUpdate(known->itemNumbersAtC0[slot]);
-        if (!item || !add_logical_to_monster(item, monster.number, database, runtime))
+        if (!item || !runtime.generationAddLogical(item, monster.number, database))
         {
             continue;
         }
@@ -440,7 +476,7 @@ std::uint32_t generate_monster(std::uint32_t roomNumber, std::uint32_t mapNumber
         std::strcpy(monster.name, known->name);
     }
     else if (const auto *randomName =
-                 get_random_name(known->descriptionTextAt124, known->name, state.randomName, textBlocks, runtime))
+                 runtime.generationRandomName(known->descriptionTextAt124, known->name, state.randomName, textBlocks))
     {
         std::strncpy(monster.name, randomName, sizeof monster.name - 1);
         monster.name[sizeof monster.name - 1] = '\0';
@@ -452,7 +488,7 @@ std::uint32_t generate_monster(std::uint32_t roomNumber, std::uint32_t mapNumber
     {
         // TODO: fix (native behavior): logical item owners retain the first
         // allocated number when an insertion retry changes monster.number.
-        monster.number = get_unique_active_monster_number(state.uniqueNumbers, database, runtime);
+        monster.number = runtime.generationUniqueNumber(state.uniqueNumbers, database);
         logInsertRetry(monster, pass, database, runtime);
         inserted = database.dfaInsertDup(&monster, sizeof monster);
     }
@@ -465,7 +501,7 @@ std::uint32_t generate_monster(std::uint32_t roomNumber, std::uint32_t mapNumber
         return 0;
     }
 
-    if (add_monster_to_room(room, roomNumber, mapNumber, monster.number, runtime) == -1)
+    if (runtime.generationAddToRoom(room, roomNumber, mapNumber, monster.number) == -1)
     {
         // TODO: fix (native behavior): the inserted monster, known active
         // count, and item-owner records are left behind for cleanup recovery.
@@ -498,13 +534,13 @@ std::uint32_t generate_monster(std::uint32_t roomNumber, std::uint32_t mapNumber
     appendArrival(monster, *known, arrivalDirection, messages, runtime);
     runtime.tell_room(mapNumber, roomNumber, -1, -1, 0, 1, 1, 0xff);
     runtime.clrprf();
-    display_entry_movement(0x0b, roomNumber, mapNumber, runtime, runtime);
+    runtime.generationEntryMovement(roomNumber, mapNumber);
 
     if (known->createSpellAt1BE != 0)
     {
         if (auto *active = runtime.activeMonsterForUpdate(monster.number))
         {
-            dispatch_monster_spell(known->createSpellAt1BE, 1, *known, *active, -1, nullptr, runtime, runtime);
+            runtime.generationCreateSpell(known->createSpellAt1BE, *known, *active);
         }
     }
     return monster.number;

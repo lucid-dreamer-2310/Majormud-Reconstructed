@@ -5,6 +5,7 @@
 #include "native_scalar.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <string>
 
@@ -49,6 +50,10 @@ class OnlineGangDisplayRuntime : public GameSessions, public PlayerRecords, publ
         virtual void prfPrompt(int user) = 0;
 };
 void display_online_gang_members(const char *gangName, int viewingUser, GangCache &gangs, TextPrimitives &text,
+                                 OnlineGangDisplayRuntime &runtime);
+// The gang lookup receives the name pointer unchecked, as get_gang_data does natively.
+void display_online_gang_members(const char *gangName, int viewingUser,
+                                 const std::function<GangRecord *(const char *)> &lookup, TextPrimitives &text,
                                  OnlineGangDisplayRuntime &runtime);
 
 struct GangMemberReportState
@@ -158,5 +163,7 @@ class OfflineGangPlayerStore
 
 bool remove_offline_user_from_gang(char *playerName, const char *gangName, OfflineGangPlayerStore &players,
                                    GangCache &gangs, TextPrimitives &text);
+bool remove_offline_user_from_gang(char *playerName, const char *gangName, OfflineGangPlayerStore &players,
+                                   const std::function<GangRecord *(const char *)> &lookup, TextPrimitives &text);
 
 } // namespace wccmmud

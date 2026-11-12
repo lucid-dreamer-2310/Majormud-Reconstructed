@@ -51,6 +51,20 @@ class MediumCharacterRuntime : public ItemChargeRuntime,
         virtual void roomCastOnUser(int user, std::uint16_t spell) = 0;
         virtual bool checkKillUser(PlayerRecord &player, int user) = 0;
 };
+// Children of medium_update_character, separable so a check can record them.
+class MediumTickChildren
+{
+    public:
+        virtual ~MediumTickChildren() = default;
+        virtual const MessageRecord *messageData(std::uint32_t number) = 0;                           // 00433678
+        virtual void removeLogicalFromUser(ItemRecord *item, const char *userName) = 0;                // 0044b30c
+        virtual void routineSpellUpkeep(int user, PlayerRecord *player, const SpellRecord *spell,
+                                        std::int32_t value) = 0;                                       // 00449bf0
+        virtual void spellTerminationUpkeep(int user, PlayerRecord *player, const SpellRecord *spell,
+                                            std::int32_t value) = 0;                                   // 00449f4d
+};
+void medium_update_character(int user, bool castRoomSpellThisPass, MediumCharacterRuntime &runtime,
+                             MediumTickChildren &children);
 void medium_update_character(int user, bool castRoomSpellThisPass, MessageCache &messages, RecordDatabase &database,
                              MediumCharacterRuntime &runtime);
 
@@ -75,6 +89,8 @@ class SlowCharacterRuntime : public RoomBroadcast, public PlayerRecords, public 
         virtual void rebuildUserIndex() = 0;
         virtual void updateDynamicStats(PlayerRecord &player) = 0;
         virtual void prfPrompt(int user) = 0;
+        // Verified child 0043c91d (called with user -1), separable so a check can record it.
+        virtual void knockPlayerDown(PlayerRecord &player);
 };
 
 void slow_update_character(int user, SlowCharacterRuntime &runtime);

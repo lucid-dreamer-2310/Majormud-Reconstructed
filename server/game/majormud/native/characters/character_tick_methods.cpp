@@ -1,7 +1,5 @@
 #include "character_tick_methods.hpp"
 
-#include "related_methods.hpp"
-
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -231,9 +229,8 @@ void sendDazeRecovery(PlayerRecord &player, CharacterTickRuntime &runtime)
     runtime.tell_user(runtime.currentUser());
 
     runtime.append(dazePromptPrefix);
-    runtime.append("Slightly dazed ");
-    runtime.append(characterName(player));
-    runtime.append(" rises from the floor.\r");
+    // One native prf: "Slightly dazed %s rises from the floor.\r".
+    runtime.append("Slightly dazed " + std::string(characterName(player)) + " rises from the floor.\r");
     runtime.tell_room(player.mapNumber, player.roomNumber, runtime.currentUser(), -1, 0, 1, 1, 0xff);
 }
 
@@ -259,14 +256,14 @@ void logoutAfterDelayedExit(int user, PlayerRecord &player, ActiveUserListState 
         }
     }
 
-    cleanup_when_user_leaves(user, runtime, runtime);
+    runtime.cleanupWhenUserLeaves(user);
     runtime.save_player(user);
     runtime.stop_polling(user);
-    leave_fullscreen_host_mode(user, runtime.fullscreen_host());
+    runtime.leaveFullscreenHostMode(user);
     // The DLL passes a pointer to the empty C string at 0047fbd9. The adjacent
     // 0x5d byte is after its terminator and is not part of the transfer.
     runtime.transmit(user, std::string_view{});
-    unpause_fullscreen_user(runtime);
+    runtime.unpauseFullscreenUser();
     runtime.set_host_substate(user, 0x38);
     runtime.set_host_module(user, runtime.gameModule());
     sendLogoutText(user, runtime);
@@ -274,14 +271,14 @@ void logoutAfterDelayedExit(int user, PlayerRecord &player, ActiveUserListState 
     if (runtime.logout_broadcast_allowed(user))
     {
         runtime.append(erasePromptPrefix);
-        runtime.append(characterName(player));
-        runtime.append(" just left the Realm.\r");
+        // One native prf: "%s just left the Realm.\r".
+        runtime.append(std::string(characterName(player)) + " just left the Realm.\r");
         runtime.tell_game(user, 1, 1, 0xff);
     }
 
     runtime.clear_player(runtime.currentUser());
     runtime.reset_message_bank();
-    rebuild_active_user_order(runtime, runtime, userList);
+    runtime.rebuildActiveUserOrder(userList);
 }
 
 void moveFollowers(int user, PlayerRecord &leader, CharacterTickRuntime &runtime)
@@ -330,7 +327,7 @@ void processDelayedExit(int user, PlayerRecord &player, PendingCommands &pending
             }
             else
             {
-                execute_pending_command(user, pendingCommands, runtime);
+                runtime.executePendingCommand(user, pendingCommands);
             }
         }
         else
@@ -376,7 +373,7 @@ void processDelayedExit(int user, PlayerRecord &player, PendingCommands &pending
     player.queuedExitAt6F6 = -1;
     if (commands_pending(user, pendingCommands))
     {
-        execute_pending_command(user, pendingCommands, runtime);
+        runtime.executePendingCommand(user, pendingCommands);
     }
 }
 
@@ -387,7 +384,7 @@ void updateCommandsAndExit(int user, PlayerRecord &player, PendingCommands &pend
     {
         if (commands_pending(user, pendingCommands))
         {
-            execute_pending_command(user, pendingCommands, runtime);
+            runtime.executePendingCommand(user, pendingCommands);
         }
         return;
     }
@@ -429,7 +426,7 @@ void fast_update_character(int user, PendingCommands &pendingCommands, ActiveUse
         }
         else
         {
-            const int direction = direction_player_travelling(followedUser, user, runtime, runtime);
+            const int direction = runtime.directionPlayerTravelling(followedUser, user);
             if (direction != -1 && !runtime.move_user(user, static_cast<std::uint32_t>(direction), 3))
             {
                 player->followingUserAt6AA = -1;

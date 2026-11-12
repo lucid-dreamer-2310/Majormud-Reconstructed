@@ -324,7 +324,9 @@ void printmap(std::uint32_t roomNumber, std::uint32_t mapNumber, const char *, b
             if (showRoomNumbers)
             {
                 std::ostringstream text;
-                text << west << '>' << std::left << std::setw(5) << cell.roomNumber << '<' << east << ' ';
+                // Native %d prints the 32-bit room number as signed.
+                text << west << '>' << std::left << std::setw(5) << static_cast<std::int32_t>(cell.roomNumber) << '<'
+                     << east << ' ';
                 runtime.append(text.str());
             }
             else

@@ -44,8 +44,24 @@ struct CastCommandServices
         CastCommandRuntime &runtime;
 };
 
+// Children of cmd_cast, separable so a check can record them; the overload without them calls the reconstructed
+// helpers over the services.
+class CastCommandChildren
+{
+    public:
+        virtual ~CastCommandChildren() = default;
+        virtual const SpellRecord *findSpellInSpellbook(int user, char *query, int *wordCount, bool allowFullName,
+                                                        int *matchCount) = 0;                                // 0046abb4
+        virtual bool userCanUseSpell(const PlayerRecord *player, const SpellRecord *spell) = 0;            // 0042029b
+        // 0044be21. The DLL asks before a player-target cast and ignores the answer (it sets a flag that is
+        // already set), so the default answers false.
+        virtual bool isCombattingUser(int user, int target) = 0;
+};
+
 // 00461273. command 0x1f is CAST; 0x6c is INVOKE. argumentOffset is
 // normally one, but the native dispatcher also invokes this with zero.
 std::uint32_t cmd_cast(PlayerRecord *player, std::uint32_t command, int argumentOffset, CastCommandServices &services);
+std::uint32_t cmd_cast(PlayerRecord *player, std::uint32_t command, int argumentOffset, CastCommandServices &services,
+                       CastCommandChildren &children);
 
 } // namespace wccmmud

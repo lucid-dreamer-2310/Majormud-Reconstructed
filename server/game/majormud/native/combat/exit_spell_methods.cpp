@@ -23,10 +23,14 @@ void fling_open_exit(RoomRecord &room, std::size_t exit, int excludedUser, RoomR
     {
         return;
     }
+    // 0046d0c9/0046d151: `cmp dword, 1; jle` clamps both countdowns with a
+    // SIGNED compare, so values with the high bit set become 1.
+    const auto countdown = [](std::uint32_t value)
+    { return static_cast<std::int32_t>(value) > 1 ? static_cast<std::int32_t>(value) : std::int32_t{1}; };
     room.dirty = 1;
     room.exitParameters[exit] = 0;
     add_exit_to_list(room.roomNumber, room.mapNumber, static_cast<std::uint32_t>(exit),
-                     std::max<std::uint32_t>(room.exitVisibilityAt3B0[exit], 1), updates, scheduler);
+                     countdown(room.exitVisibilityAt3B0[exit]), updates, scheduler);
 
     const auto originalRoomNumber = room.roomNumber;
     const auto adjacentRoomNumber = room.exitRooms[exit];
@@ -41,7 +45,7 @@ void fling_open_exit(RoomRecord &room, std::size_t exit, int excludedUser, RoomR
     }
 
     add_exit_to_list(adjacent->roomNumber, adjacent->mapNumber, static_cast<std::uint32_t>(reverse),
-                     std::max<std::uint32_t>(adjacent->exitVisibilityAt3B0[reverse], 1), updates, scheduler);
+                     countdown(adjacent->exitVisibilityAt3B0[reverse]), updates, scheduler);
     adjacent->dirty = 1;
     adjacent->exitParameters[reverse] = 0;
 
@@ -89,7 +93,7 @@ std::int32_t bash_exits_with_spell(int user, RoomRecord *room, std::int32_t chan
         {
             output.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
                           "\x1b[[\x1b[0;36m| \b \b \b \b]");
-            output.append("Your spell fails to bash one of the exits open!\r");
+            output.append("Your spell fails to bash one of the exits!\r"); // 00485b6f
             output.tell_user(user);
         }
     }

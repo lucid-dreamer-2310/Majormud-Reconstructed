@@ -33,21 +33,6 @@ the editor, and restart the host after saving. See
 [`server/tools/content_editor/README.md`](server/tools/content_editor/README.md)
 for the supported fields, backups, and limitations.
 
-### Wayfarer Windows client
-
-Wayfarer is an optional self-contained WPF client for the reconstructed host.
-It defaults to `127.0.0.1:2323` and opens the bundled converted data for its
-local atlas when run from this checkout:
-
-```powershell
-.\client\build.ps1
-.\client\launch.ps1
-```
-
-See [`client/README.md`](client/README.md) for profiles, client-state storage,
-and verification. Wayfarer needs the .NET 9 SDK only to build; the published
-`Wayfarer.exe` is self-contained.
-
 Start the local host:
 
 ```powershell
@@ -117,7 +102,7 @@ For a local release archive, first build the platform and then run:
 ```powershell
 python server/build/package_release.py windows-server --tag v0.1.0 `
   --bin-dir build/windows --runtime-dir C:/path/to/mingw64/bin `
-  --content-editor-dir build/content-editor --wayfarer-dir build/client-wpf `
+  --content-editor-dir build/content-editor `
   --output-dir build/dist
 ```
 

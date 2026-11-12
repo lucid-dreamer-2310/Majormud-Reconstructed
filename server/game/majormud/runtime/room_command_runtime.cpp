@@ -96,6 +96,7 @@ class RoomCommandAdapter final : public RoomDisplayRuntime,
                                  public ActionExecutor,
                                  public MovementRuntime,
                                  public RobCommandRuntime,
+                                 public RobUserRuntime,
                                  public SearchCommandRuntime,
                                  public HiddenExitSearchRuntime,
                                  public SneakCommandRuntime,
@@ -1281,6 +1282,10 @@ class RoomCommandAdapter final : public RoomDisplayRuntime,
         {
             update_allowed_worn_items(p, user, display(), world_.content, world_.content, world_.content,
                                       world_.content, equipment_, display());
+        }
+        void robUser(int targetUser, char *itemQuery, MultipleOptions &options) override
+        {
+            rob_user(targetUser, itemQuery, options, *this);
         }
         void robMonster(std::uint32_t number, std::uint32_t item) override
         {

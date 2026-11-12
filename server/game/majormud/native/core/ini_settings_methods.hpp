@@ -60,8 +60,19 @@ struct IniSettings
 // fgets buffer while removing line endings and truncating sysop keys.
 void parse_ini_setting_line(std::array<char, 100> &line, IniSettings &settings, TextPrimitives &text);
 
+// Children of reload_ini_settings, separable so a check can record them.
+class IniReloadChildren
+{
+    public:
+        virtual ~IniReloadChildren() = default;
+        virtual void parseLine(std::array<char, 100> &line, IniSettings &settings) = 0; // 004763e4
+        virtual void initializeAddons() = 0;                                           // 00473ffe
+        virtual bool addonIsAvailable(std::uint32_t addon) = 0;                        // 00416e53
+};
+
 // Recovered semantic name for FUN_004769e5. Add-on initialization and the
 // tournament license gate occur even when wccmmud.ini cannot be opened.
+void reload_ini_settings(IniSettings &settings, IniReloadChildren &children, const char *iniPath = "wccmmud.ini");
 void reload_ini_settings(IniSettings &settings, MudAddonRegistry &addons, const char *turnNumber,
                          RegistrationEncodingState &encoding, AddonCommandMap &commands, TextPrimitives &text,
                          const char *iniPath = "wccmmud.ini", const char *addonPath = "WCCADDON.SYS");

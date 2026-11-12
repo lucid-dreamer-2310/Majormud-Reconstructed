@@ -43,6 +43,17 @@ class MonsterCombatResolutionRuntime : public RoomBroadcast,
                                           std::uint32_t targetMonster, std::uint32_t roomNumber,
                                           std::uint32_t mapNumber) = 0;
         virtual void killAutocombatAgainstMonster(std::uint32_t monsterNumber) = 0;
+
+        // Verified children of attack_monster_monster, reached through defaults
+        // so a controlled comparison can record them.
+        virtual bool monsterHasAbility(std::uint32_t ability, const MonsterRecord &monster,
+                                       const KnownMonsterRecord *known);
+        virtual std::int32_t monsterAbilityValue(std::uint32_t ability, const MonsterRecord &monster);
+        virtual bool moveMonsterToFighter(const MonsterRecord *monster, FighterView *fighter, std::int32_t attackIndex,
+                                          std::int8_t requestedMode, const AttackCommandState &attackState,
+                                          std::int32_t ratingPenalty, MessageCache &messages);
+        virtual AttackResult *calculateAttack(FighterView *attacker, const FighterView *defender,
+                                              const AutocombatState &state, AttackResult &result);
 };
 
 int attack_monster_monster(std::uint32_t attackerNumber, std::uint32_t defenderNumber, AttackCommandState &attackState,
@@ -83,6 +94,23 @@ class PlayerCombatResolutionRuntime : public FighterConstructionRuntime, public 
         // delivery path. The adapter emits the same notice and prompt through that
         // path; ordinary terminals are formatted directly by attack_user_user.
         virtual void sendInjectedAttackNotice(int targetUser, std::string_view attackerName) = 0;
+
+        // Verified children of attack_user_user, reached through defaults so a
+        // controlled comparison can record them.
+        virtual bool hostileTargetAllowed(const PlayerRecord &attacker, const PlayerRecord &defender, int attackerUser,
+                                          int defenderUser, const PlayerCombatResolutionSettings &settings);
+        virtual bool isCombattingUser(int user, int target, const AutocombatState &autocombat);
+        virtual void engageAutocombat(int user, int targetUser, int targetMonster, std::uint8_t casting,
+                                      std::uint32_t spellId, AutocombatState &autocombat);
+        virtual void killAutocombat(int user, bool clampEnergy, AutocombatState &autocombat);
+        virtual void knockPlayerDown(PlayerRecord &player);
+        virtual std::int32_t itemAbilityValue(std::uint32_t ability, std::uint32_t item);
+        virtual bool itemHasAbility(std::uint32_t ability, const ItemRecord &item);
+        virtual std::int32_t spellAbilityValue(std::uint32_t ability, std::uint32_t spell);
+        virtual bool spellHasAbility(std::uint32_t ability, std::uint32_t spell);
+        virtual std::int32_t encumbrancePercent(PlayerRecord &player);
+        virtual AttackResult *calculateAttack(FighterView *attacker, const FighterView *defender,
+                                              const AutocombatState &state, AttackResult &result);
 };
 
 int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement, AttackCommandState &attackState,
@@ -117,6 +145,23 @@ class UserMonsterCombatResolutionRuntime : public FighterConstructionRuntime,
                                           std::uint32_t targetMonster, std::uint32_t roomNumber,
                                           std::uint32_t mapNumber) = 0;
         virtual void killAutocombatAgainstMonster(std::uint32_t monsterNumber) = 0;
+
+        // Verified children of attack_user_monster, reached through defaults so
+        // a controlled comparison can record them.
+        virtual bool monsterAcceptsWeaponAttack(const PlayerRecord &attacker, const MonsterRecord *monster,
+                                                const KnownMonsterRecord *known);
+        virtual bool moveMonsterToFighter(const MonsterRecord *monster, FighterView *fighter, std::int32_t attackIndex,
+                                          std::int8_t requestedMode, const AttackCommandState &attackState,
+                                          std::int32_t ratingPenalty, MessageCache &messages);
+        virtual void engageAutocombat(int user, int targetUser, int targetMonster, std::uint8_t casting,
+                                      std::uint32_t spellId, AutocombatState &autocombat);
+        virtual std::int32_t itemAbilityValue(std::uint32_t ability, std::uint32_t item);
+        virtual bool itemHasAbility(std::uint32_t ability, const ItemRecord &item);
+        virtual std::int32_t spellAbilityValue(std::uint32_t ability, std::uint32_t spell);
+        virtual bool spellHasAbility(std::uint32_t ability, std::uint32_t spell);
+        virtual void terminateMonsterSpell(MonsterRecord &monster, const SpellRecord &spell, std::int16_t value);
+        virtual AttackResult *calculateAttack(FighterView *attacker, const FighterView *defender,
+                                              const AutocombatState &state, AttackResult &result);
 };
 
 int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCommandState &attackState,

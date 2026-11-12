@@ -45,6 +45,8 @@ std::uint32_t *currencyBalance(PlayerRecord &player, std::int32_t currency)
     }
 }
 
+// The transfer lines name runic coins with DAT_00482cdc (plural[4]); the
+// shortfall line uses the currency table entry 00480258 (singular[4]).
 std::string_view giveCurrencyName(std::int32_t currency, const CurrencyNames &names)
 {
     constexpr std::array<std::string_view, 4> fixed{"copper", "silver", "gold", "platinum"};
@@ -52,7 +54,7 @@ std::string_view giveCurrencyName(std::int32_t currency, const CurrencyNames &na
     {
         return fixed[static_cast<std::size_t>(currency)];
     }
-    return names.singular[4];
+    return names.plural[4];
 }
 
 void reportCurrencyTransfer(PlayerRecord &giver, PlayerRecord &recipient, int recipientUser, std::uint32_t amount,
@@ -90,7 +92,7 @@ void giveCurrency(PlayerRecord &giver, PlayerRecord &recipient, int recipientUse
         runtime.append(clearLine);
         if (currency == 4)
         {
-            runtime.append("You do not have that many " + runtime.currencyNames().plural[4] + "!\r");
+            runtime.append("You do not have that many " + runtime.currencyNames().singular[4] + "!\r");
         }
         else
         {
@@ -151,8 +153,8 @@ std::uint32_t cmd_give(PlayerRecord *player, MultipleOptions &options, GiveComma
         int matchedWords = 0;
         std::uint8_t slot = 0;
         int matchCount = 0;
-        auto *item = const_cast<ItemRecord *>(find_item_in_inventory(user, runtime.argument(1), &uses, &matchedWords,
-                                                                     &slot, &matchCount, 4, options, runtime));
+        auto *item = const_cast<ItemRecord *>(
+            runtime.findItemInInventory(user, runtime.argument(1), uses, matchedWords, slot, matchCount, 4, options));
         if (matchCount > 1)
         {
             terminate_multiple_matches(0, options, runtime);
@@ -204,8 +206,8 @@ std::uint32_t cmd_give(PlayerRecord *player, MultipleOptions &options, GiveComma
         std::uint32_t auxiliary = 0;
         matchCount = 0;
         const auto targetUser =
-            find_action_target(player->roomNumber, player->mapNumber, runtime.argument(matchedWords + 2), &targetType,
-                               &auxiliary, &matchCount, 0x83, options, runtime);
+            runtime.findActionTarget(player->roomNumber, player->mapNumber, runtime.argument(matchedWords + 2),
+                                     targetType, auxiliary, matchCount, 0x83, options);
         if ((targetType & 0x20u) != 0)
         {
             terminate_multiple_matches(0, options, runtime);
@@ -267,8 +269,9 @@ std::uint32_t cmd_give(PlayerRecord *player, MultipleOptions &options, GiveComma
         runtime.tell_user(static_cast<int>(targetUser));
 
         runtime.append(clearLine);
-        runtime.append(std::string(get_player_name(user, runtime)) + " just gave " +
-                       get_player_name(static_cast<int>(targetUser), runtime) + " something.\r");
+        // The DLL pushes the recipient's name first, so its lookup runs first.
+        const std::string recipientName = get_player_name(static_cast<int>(targetUser), runtime);
+        runtime.append(std::string(get_player_name(user, runtime)) + " just gave " + recipientName + " something.\r");
         runtime.tell_room(player->mapNumber, player->roomNumber, user, static_cast<int>(targetUser), 0, 1, 1, 0xff);
         return 1;
     }
@@ -286,8 +289,8 @@ std::uint32_t cmd_give(PlayerRecord *player, MultipleOptions &options, GiveComma
     std::uint32_t targetType = 0;
     std::uint32_t auxiliary = 0;
     int matchCount = 0;
-    const auto targetUser = find_action_target(player->roomNumber, player->mapNumber, runtime.argument(4), &targetType,
-                                               &auxiliary, &matchCount, 0x83, options, runtime);
+    const auto targetUser = runtime.findActionTarget(player->roomNumber, player->mapNumber, runtime.argument(4),
+                                                     targetType, auxiliary, matchCount, 0x83, options);
     if ((targetType & 0x20u) != 0)
     {
         terminate_multiple_matches(0, options, runtime);
@@ -296,14 +299,21 @@ std::uint32_t cmd_give(PlayerRecord *player, MultipleOptions &options, GiveComma
     terminate_multiple_matches(1, options, runtime);
     if (targetType != 1)
     {
+        runtime.append(clearAndBrightRed);
+        runtime.append("Why would you want to give to that?\r");
+        runtime.tell_user(user);
         return 1;
     }
 
     auto *recipient = runtime.get_player(static_cast<int>(targetUser));
-    if (!recipient || !targetCanBeSeen(*player, *recipient))
+    if (!recipient)
+    {
+        return 1;
+    }
+    if (!targetCanBeSeen(*player, *recipient))
     {
         runtime.append(clearAndBrightRed);
-        runtime.append("Why would you want to give to them?\r");
+        runtime.append("Why would you want to give to that?\r");
         runtime.tell_user(user);
         return 1;
     }

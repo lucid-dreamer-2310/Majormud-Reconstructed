@@ -64,6 +64,19 @@ class CommitSuicideRuntime : public RoomBroadcast,
         // The DLL logs only when this integer is exactly one.
         virtual std::int32_t mudLogMode() const = 0;
         virtual void mudLog(std::string_view line) = 0;
+
+        // Verified children, reached through default virtuals so a check can record them.
+        virtual void suicideCleanupWhenUserLeaves(int user);
+        virtual void suicideRemoveLogical(ItemRecord &item, PlayerRecord &player);
+        virtual bool suicideDisposeInRoom(std::uint32_t room, std::uint32_t map, std::uint32_t item, std::int32_t uses,
+                                          ItemDisposalState &state);
+        virtual bool suicideDisposeInTrail(std::uint32_t item, std::int32_t uses, const PlayerRecord &player);
+        virtual void suicideUnequip(int user, PlayerRecord &player, const ItemRecord *item);
+        virtual void suicideSpellUpkeep(int user, PlayerRecord &player, const SpellRecord *spell, std::int32_t value);
+        virtual void suicideUpdateWeight(PlayerRecord &player, int user);
+        virtual void suicideDeletePlayer(int user);
+        virtual void suicideClearPlayer(int user);
+        virtual void suicideTextBlock(int user, std::uint32_t block);
 };
 
 std::uint32_t commit_suicide(int user, ItemDisposalState &disposalState, const CommitSuicideSettings &settings,

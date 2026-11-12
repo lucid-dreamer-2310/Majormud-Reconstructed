@@ -1,28 +1,36 @@
 #include "profile_methods.hpp"
 
-#include <cstdio>
+#include <string>
 
 namespace wccmmud
 {
 namespace
 {
 
-constexpr auto profileHeader = "\x1b[[\x1b[0;37;40m| \b \b \b \b]"
+// 00484f9f: the 0;37;40 marker carries five "\b " pairs, like every other
+// 0;37;40 marker in the DLL.
+constexpr auto profileHeader = "\x1b[[\x1b[0;37;40m| \b \b \b \b \b]"
                                "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]";
-constexpr auto brightRed = "\x1b[[\x1b[1;31m| \b \b \b \b]";
+constexpr auto brightRed = "\x1b[[\x1b[1;31;40m| \b \b \b \b \b]"; // 00484aaf
 
+// Each helper is one native prf call: the format's label and value arrive in
+// a single chunk.
 void append_text_value(ProfileRuntime &runtime, const char *label, std::string_view value)
 {
-    runtime.append(label);
-    runtime.append(value);
-    runtime.append("\r");
+    std::string line(label);
+    line += value;
+    line += '\r';
+    runtime.append(line);
 }
 
 void append_number(ProfileRuntime &runtime, const char *label, std::int32_t value)
 {
-    char line[96]{};
-    std::snprintf(line, sizeof line, "%s%d\r", label, value);
-    runtime.append(line);
+    append_text_value(runtime, label, std::to_string(value));
+}
+
+void append_rate(ProfileRuntime &runtime, const char *label, std::string_view value, std::int32_t rate)
+{
+    append_text_value(runtime, label, std::string(value) + " (" + std::to_string(rate) + " every 3 seconds)");
 }
 
 } // namespace
@@ -37,15 +45,15 @@ void display_profile(int user, ProfileRuntime &runtime)
         return;
     }
 
+    runtime.selectMessageBlock();
     runtime.append(profileHeader);
 
     // IDIV is not used here: SAR followed by ADC rounds a negative odd value
-    // toward zero. C++ signed division has that same result.
+    // toward zero. C++ signed division has that same result. spr("%lu") then
+    // prf("Life for this CHAR  %s minutes\r").
     const auto adjustment = static_cast<std::int32_t>(player->publicValueAt706) / 2;
     const auto lifeMinutes = player->characterLifeAt7C0 + static_cast<std::uint32_t>(adjustment);
-    char line[128]{};
-    std::snprintf(line, sizeof line, "Life for this CHAR  %u minutes\r", static_cast<unsigned>(lifeMinutes));
-    runtime.append(line);
+    append_text_value(runtime, "Life for this CHAR  ", std::to_string(lifeMinutes) + " minutes");
 
     append_text_value(runtime, "Display Mode:       ", player->roomDescriptionModeAt5F0 == 0 ? "Brief" : "Verbose");
 
@@ -75,23 +83,17 @@ void display_profile(int user, ProfileRuntime &runtime)
     append_text_value(runtime, "Warn on Evil:       ", (player->flagsAt700 & 0x0010u) != 0 ? "Yes" : "No");
     append_text_value(runtime, "Allow Telepaths:    ", (player->flagsAt700 & 0x0020u) != 0 ? "No" : "Yes");
     append_text_value(runtime, "Block Entrance Msg: ", (player->flagsAt7D4 & 0x0001u) != 0 ? "Yes" : "No");
-
-    std::snprintf(line, sizeof line, "Allow Gossip:       %s (%u every 3 seconds)\r",
-                  (player->flagsAt7D4 & 0x0002u) != 0 ? "No" : "Yes",
-                  static_cast<unsigned>(player->messageLimit2At702));
-    runtime.append(line);
-    std::snprintf(line, sizeof line, "Allow Auction:      %s (%u every 3 seconds)\r",
-                  (player->flagsAt7D4 & 0x0004u) != 0 ? "No" : "Yes",
-                  static_cast<unsigned>(player->messageLimit4At703));
-    runtime.append(line);
+    append_rate(runtime, "Allow Gossip:       ", (player->flagsAt7D4 & 0x0002u) != 0 ? "No" : "Yes",
+                player->messageLimit2At702);
+    append_rate(runtime, "Allow Auction:      ", (player->flagsAt7D4 & 0x0004u) != 0 ? "No" : "Yes",
+                player->messageLimit4At703);
 
     if (player->gangNameAt6C8[0] != '\0')
     {
         append_text_value(runtime, "View gang members:  ", (player->flagsAt7D4 & 0x0008u) != 0 ? "Online" : "All");
     }
 
-    runtime.append("Keep some exp:      ");
-    runtime.append((player->flagsAt700 & 0x0400u) != 0 ? "Yes" : "No");
+    runtime.append(std::string("Keep some exp:      ") + ((player->flagsAt700 & 0x0400u) != 0 ? "Yes" : "No"));
     if (!runtime.partialExperienceRetentionEnabled())
     {
         runtime.append("(Disabled on this system)");
@@ -103,9 +105,8 @@ void display_profile(int user, ProfileRuntime &runtime)
                                                                : "Low";
     append_text_value(runtime, "Messages:           ", messages);
 
-    std::snprintf(line, sizeof line, "Paging:             %s (%u every 3 seconds)\r",
-                  player->pagingEnabledAt6E1 == 0 ? "Off" : "Ok", static_cast<unsigned>(player->maximumPagesAt6FE));
-    runtime.append(line);
+    append_rate(runtime, "Paging:             ", player->pagingEnabledAt6E1 == 0 ? "Off" : "Ok",
+                player->maximumPagesAt6FE);
     append_text_value(runtime, "Talking Responses:  ", (player->flagsAt700 & 0x0100u) != 0 ? "Brief" : "Verbose");
     append_text_value(runtime, "Style:              ", (player->flagsAt700 & 0x0800u) != 0 ? "Technical" : "Fantasy");
     append_number(runtime, "Colour Palette:     ", player->colourModeAt7D0);
@@ -127,6 +128,7 @@ void display_profile(int user, ProfileRuntime &runtime)
     }
 
     runtime.tell_user(runtime.currentUser());
+    runtime.resetMessageBlock();
 }
 
 } // namespace wccmmud

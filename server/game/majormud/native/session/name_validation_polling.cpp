@@ -14,11 +14,14 @@ constexpr std::string_view kResetWhite = "\x1b[[\x1b[0;37;40m| \b \b \b \b \b]";
 
 void rejectName(int user, const PlayerRecord &player, NameValidationRuntime &runtime)
 {
-    runtime.append("\bYou may not use " + std::string(player.name) + " as your name.\rPlease enter a new name: ");
+    // Two native prfs; the name table is restored after polling stops.
+    runtime.append("\bYou may not use " + std::string(player.name) + " as your name.\r");
+    runtime.append("Please enter a new name: ");
     runtime.tell_user(user);
     runtime.setHostModuleToGame(user);
     runtime.setHostSubstate(user, 0x15);
     runtime.stopPolling(user);
+    runtime.restoreNameTable();
 }
 
 bool scanOneName(PlayerRecord &player, NameValidationTable table, NameValidationRuntime &runtime, bool &rejected)
@@ -57,10 +60,11 @@ bool scanOneName(PlayerRecord &player, NameValidationTable table, NameValidation
         runtime.restoreNameTable();
         return !playerTable;
     }
-    if (runtime.sameName(player.name, runtime.currentScannedName(table)))
+    // A null scanned name means the block holds no record; the DLL skips the comparison.
+    const auto scanned = runtime.currentScannedName(table);
+    if (scanned.data() != nullptr && runtime.sameName(player.name, scanned))
     {
         rejected = true;
-        runtime.restoreNameTable();
         return false;
     }
     if (runtime.nextNameRecord())

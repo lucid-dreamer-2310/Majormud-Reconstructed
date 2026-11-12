@@ -510,7 +510,7 @@ class ItemUseCommandAdapter final : public UseCommandRuntime
         {
             return a.userCanUse(p, i);
         }
-        std::uint32_t cmdLook(PlayerRecord &) override
+        std::uint32_t cmdLook(PlayerRecord &, std::int32_t) override
         {
             if (!a.commandCallbacks || !a.commandCallbacks->look)
             {

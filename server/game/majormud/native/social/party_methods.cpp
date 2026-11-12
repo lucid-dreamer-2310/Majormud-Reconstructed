@@ -3,6 +3,7 @@
 #include "support_methods.hpp"
 
 #include <cstdio>
+#include <string>
 
 namespace wccmmud
 {
@@ -13,6 +14,7 @@ constexpr auto clearLine = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]";
 constexpr auto boldCyan = "\x1b[[\x1b[1m| \b \b \b]\x1b[[\x1b[36m| \b \b \b]";
 constexpr auto normalWhite = "\x1b[[\x1b[0;37m| \b \b \b \b]";
 constexpr auto brightRed = "\x1b[[\x1b[1;31m| \b \b \b \b]";
+constexpr auto clearAndBrightRed = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]\x1b[[\x1b[1;31m| \b \b \b \b]";
 
 bool receives_rank_message(const PlayerRecord &player, const PlayerRecord &member, int user, int memberUser)
 {
@@ -24,8 +26,9 @@ bool receives_rank_message(const PlayerRecord &player, const PlayerRecord &membe
 void broadcast_rank_change(int user, const PlayerRecord &player, std::string_view movement,
                            std::string_view confirmation, UserRankRuntime &runtime)
 {
-    runtime.append(player.name);
-    runtime.append(movement);
+    // Two native prf calls: the clear-line prefix, then "%s just moved ...".
+    runtime.append(clearLine);
+    runtime.append(std::string(player.name) + std::string(movement));
     for (const auto memberUser : player.groupMembersAt6AE)
     {
         if (memberUser == -1)
@@ -49,16 +52,16 @@ bool is_linked_party_member(const PlayerRecord &player, const PlayerRecord &memb
     return linked && (player.followingUserAt6AA != -1 || member.followingUserAt6AA != -1);
 }
 
-void append_party_identity(const PlayerRecord &player, PartyDisplayRuntime &runtime)
+void append_party_identity(const PlayerRecord &player, PartyDisplayRuntime &runtime, const char *suffix = "")
 {
-    const std::string className = get_class_name(player.classId, runtime);
+    const std::string className = runtime.className(player.classId);
     char fullName[32]{};
     char classText[64]{};
     char row[96]{};
     std::snprintf(fullName, sizeof fullName, "%s %s", player.characterName.first, player.characterName.last);
     std::snprintf(classText, sizeof classText, "(%s)", className.c_str());
     std::snprintf(row, sizeof row, "  %-30.30s %-12.12s", fullName, classText);
-    runtime.append(row);
+    runtime.append(std::string(row) + suffix);
 }
 
 void append_party_status(const PlayerRecord &player, PartyDisplayRuntime &runtime)
@@ -74,8 +77,8 @@ void append_party_status(const PlayerRecord &player, PartyDisplayRuntime &runtim
     }
     else
     {
-        const auto manaPercent =
-            static_cast<int>(player.currentMana) * 100 / static_cast<unsigned int>(player.maximumMana);
+        // Signed idiv natively: the zero-extended maximum is the divisor of the signed product.
+        const auto manaPercent = static_cast<int>(player.currentMana) * 100 / static_cast<int>(player.maximumMana);
         const auto *profession = runtime.get_class_data(player.classId);
         const char energyLabel = profession && profession->magicType == 5 ? 'K' : 'M';
         char mana[16]{};
@@ -109,6 +112,11 @@ void append_party_member(const PlayerRecord &member, PartyDisplayRuntime &runtim
 }
 
 } // namespace
+
+const char *PartyDisplayRuntime::className(std::uint32_t number)
+{
+    return get_class_name(number, *this);
+}
 
 // 0041dd96. First remove all links reachable from the user's own five slots,
 // then scan every active user to clear any asymmetric stale links.
@@ -269,6 +277,7 @@ void change_user_rank(int user, int rank, UserRankRuntime &runtime)
 
     if (activeMembers < 2)
     {
+        runtime.append(clearAndBrightRed);
         runtime.append("You are not in a party at the present time.\r");
         runtime.tell_user(user);
         player->groupRankAt6AC = 0;
@@ -287,19 +296,22 @@ void change_user_rank(int user, int rank, UserRankRuntime &runtime)
     {
         if (player->followingUserAt6AA == -1)
         {
-            runtime.append("You may not enter the backrank of your own party.\r");
+            runtime.append(clearLine);
+        runtime.append("You may not enter the backrank of your own party.\r");
             runtime.tell_user(user);
             return;
         }
         if (frontMembers == 0 && player->groupRankAt6AC == 1)
         {
-            runtime.append("You are the only one in the front rank.  You may not leave.\r");
+            runtime.append(clearLine);
+        runtime.append("You are the only one in the front rank.  You may not leave.\r");
             runtime.tell_user(user);
             return;
         }
         if (frontMembers < backMembers)
         {
-            runtime.append("There would not be enough people left in the frontrank if you did that.\r");
+            runtime.append(clearLine);
+        runtime.append("There would not be enough people left in the frontrank if you did that.\r");
             runtime.tell_user(user);
             return;
         }
@@ -311,18 +323,21 @@ void change_user_rank(int user, int rank, UserRankRuntime &runtime)
 
     if (frontMembers == 0 && player->groupRankAt6AC == 1)
     {
+        runtime.append(clearLine);
         runtime.append("You are the only one in the front rank.  You may not leave.\r");
         runtime.tell_user(user);
         return;
     }
     if (backMembers == 0 && player->groupRankAt6AC == 2)
     {
+        runtime.append(clearLine);
         runtime.append("You are the only one in the back rank.  You may not leave.\r");
         runtime.tell_user(user);
         return;
     }
     if (player->followingUserAt6AA == -1)
     {
+        runtime.append(clearLine);
         runtime.append("You may not leave your current rank in your own party.\r");
         runtime.tell_user(user);
         return;
@@ -354,9 +369,8 @@ void display_party(int user, PartyDisplayRuntime &runtime)
         else
         {
             runtime.append(boldCyan);
-            runtime.append("You are following ");
-            runtime.append(leader->characterName.first);
-            runtime.append(".\r");
+            // One native prf: "You are following %s.\r".
+            runtime.append("You are following " + std::string(leader->characterName.first) + ".\r");
             runtime.tell_user(user);
         }
     }
@@ -381,14 +395,15 @@ void display_party(int user, PartyDisplayRuntime &runtime)
             runtime.append(normalWhite);
             runtime.append("The following people are in your travel party:\r");
         }
-        append_party_identity(*member, runtime);
         if (is_linked_party_member(*player, *member, user, memberUser))
         {
+            append_party_identity(*member, runtime);
             append_party_status(*member, runtime);
         }
         else
         {
-            runtime.append(" [Invited]\r");
+            // One native prf: "  %-30.30s %-12.12s [Invited]\r".
+            append_party_identity(*member, runtime, " [Invited]\r");
         }
         runtime.tell_user(user);
     }

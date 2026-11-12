@@ -81,7 +81,12 @@ void display_inventory_items(int playerUser, const CurrencyNames &names, Currenc
         runtime.append(std::to_string(amount) + " " +
                        std::string(proper_currency_name(static_cast<std::int32_t>(amount), currency, names)));
     };
-    appendCoin(player->runic, 4);
+    if (player->runic != 0)
+    {
+        // 00439902 prints the configured runic name (DAT_00482cdc, plural[4]) whatever the amount.
+        separator();
+        runtime.append(std::to_string(player->runic) + " " + names.plural[4]);
+    }
     appendCoin(player->platinum, 3);
     appendCoin(player->gold, 2);
     appendCoin(player->silver, 1);
@@ -101,7 +106,8 @@ void display_inventory_items(int playerUser, const CurrencyNames &names, Currenc
         separator();
         const auto slot = item->equipRequirementAt398;
         const auto *location = slot < wearLocations.size() ? wearLocations[slot] : "Unknown";
-        runtime.append(std::string(item->name) + " (" + location + ")");
+        runtime.append(item->name);
+        runtime.append(std::string(" (") + location + ")");
         for (auto &entry : grouped)
         {
             if (entry.id == itemId)
@@ -127,8 +133,8 @@ void display_inventory_items(int playerUser, const CurrencyNames &names, Currenc
                 continue;
             }
             separator();
-            runtime.append(std::string(item->name) + " (Readied/" +
-                           std::to_string(player->inventoryUses[readiedSlot] / 10) + ")");
+            runtime.append(item->name);
+            runtime.append(" (Readied/" + std::to_string(player->inventoryUses[readiedSlot] / 10) + ")");
             --entry.count;
         }
     }
@@ -148,7 +154,8 @@ void display_inventory_items(int playerUser, const CurrencyNames &names, Currenc
             }
             separator();
             const bool twoHanded = item->typeAt2F4 == 1 && (item->weaponType == 1 || item->weaponType == 3);
-            runtime.append(std::string(item->name) + (twoHanded ? " (Two handed)" : " (Weapon Hand)"));
+            runtime.append(item->name);
+            runtime.append(twoHanded ? " (Two handed)" : " (Weapon Hand)");
             --entry.count;
         }
     }
@@ -173,11 +180,13 @@ void display_inventory_items(int playerUser, const CurrencyNames &names, Currenc
     }
     runtime.append(listedAny ? "\r" : "Nothing!\r");
 
-    display_users_keys(playerUser, runtime, runtime, runtime);
-    const auto wealth = get_user_currency(playerUser, runtime, rates);
-    runtime.append(std::string(green) + "Wealth: " + cyan + std::to_string(wealth) + " copper farthings\r");
+    runtime.displayUsersKeys(playerUser);
+    const auto wealth = runtime.userCurrency(playerUser, rates);
+    // 00439dcd: the line's last %s is the currency-table entry pushed before get_user_currency, the plural copper
+    // name (00480248).
+    runtime.append(std::string(green) + "Wealth: " + cyan + std::to_string(wealth) + " " + names.plural[0] + "\r");
 
-    const auto percent = get_encumbrance_percent(-1, player, runtime, runtime);
+    const auto percent = runtime.encumbrancePercent(*player);
     const char *burden = "None";
     const char *burdenColour = "\x1b[[\x1b[37m| \b \b \b]";
     if (percent >= 67)
@@ -195,13 +204,39 @@ void display_inventory_items(int playerUser, const CurrencyNames &names, Currenc
         burden = "Light";
         burdenColour = "\x1b[[\x1b[32m| \b \b \b]";
     }
-    const auto carriedWeight = get_coin_weight(-1, player, runtime) + player->carriedItemWeight;
-    const auto maximumWeight = get_max_weight(-1, player, runtime, runtime);
+    // 00439e3f..00439e59 evaluate the maximum before the coin weight; the maximum prints through %d.
+    const auto maximumWeight = static_cast<std::int32_t>(runtime.maxWeight(*player));
+    const auto carriedWeight = static_cast<std::uint32_t>(runtime.coinWeight(*player) + player->carriedItemWeight);
     runtime.append(std::string(green) + "Encumbrance: " + cyan + std::to_string(carriedWeight) + "/" +
                    std::to_string(maximumWeight) + " - " + burdenColour + burden + " [" + std::to_string(percent) +
                    "%]" + "\x1b[[\x1b[0m| \b \b \b]" + "\r");
     runtime.tell_user(outputUser);
     runtime.setTerminalWidth(outputUser, 0);
+}
+
+void InventoryDisplayRuntime::displayUsersKeys(int user)
+{
+    display_users_keys(user, *this, *this, *this);
+}
+
+std::uint32_t InventoryDisplayRuntime::userCurrency(int user, CurrencyRates rates)
+{
+    return get_user_currency(user, *this, rates);
+}
+
+std::int32_t InventoryDisplayRuntime::encumbrancePercent(PlayerRecord &player)
+{
+    return get_encumbrance_percent(-1, &player, *this, *this);
+}
+
+std::uint32_t InventoryDisplayRuntime::maxWeight(PlayerRecord &player)
+{
+    return get_max_weight(-1, &player, *this, *this);
+}
+
+std::uint32_t InventoryDisplayRuntime::coinWeight(PlayerRecord &player)
+{
+    return get_coin_weight(-1, &player, *this);
 }
 
 } // namespace wccmmud

@@ -11,6 +11,7 @@
 #include "host_random.hpp"
 #include "character_input_methods.hpp"
 #include "startup_update_session.hpp"
+#include "stat_editor_form.hpp"
 
 #include <array>
 #include <cstdint>
@@ -63,10 +64,12 @@ class GameRuntime final : public RandomSource
             account,
             password,
             createAnswer,
+            accountSex,
             mainMenu,
             characterName,
             race,
             characterClass,
+            lawfulAnswer,
             statEditor,
             validatingName,
             rename,
@@ -106,6 +109,14 @@ class GameRuntime final : public RandomSource
                 std::vector<std::int32_t> wornItems;
                 std::int32_t weapon = 0;
                 std::string customStatline;
+                // Creation answer to WCCTEXT messages 1-2: -1 not asked, 0 no, 1 lawful.
+                std::int8_t lawfulChoice = -1;
+        };
+
+        struct StatEditorSession
+        {
+                PlayerRecord draft{}; // a new character's record while it is being created
+                std::unique_ptr<StatEditorForm> form;
         };
 
         struct Session
@@ -122,11 +133,8 @@ class GameRuntime final : public RandomSource
                 std::shared_ptr<CharacterProfile> character;
                 PlayerRecord menuPlayer{}; // Stable native zero record after final death.
                 bool nativeMenuFlow = false;
-                int editorSelection = 0;
-                std::uint8_t editorExitChoice = 0;
-                bool editingExistingStats = false;
-                std::array<std::int16_t, 6> editorMinimumStats{};
-                std::uint16_t editorPointBudget = 0;
+                // The Worldgroup form editor while the character editor is open.
+                std::shared_ptr<StatEditorSession> statEditor;
                 bool fighting = false;
                 AttackCommandState attack;
                 bool resting = false;
@@ -169,10 +177,14 @@ class GameRuntime final : public RandomSource
         void syncNative(Session &session);
         void applyNative(Session &session);
         void finishCharacterCreation(Session &session);
-        void showStatEditor(Session &session, std::string_view notice = {});
+        void openStatEditor(Session &session, bool creating);
         void handleStatEditor(Session &session, const std::string &line);
+        void feedStatEditor(Session &session, std::string_view bytes);
+        void finishCreationEditor(Session &session, bool save, const StatEditorForm::Answers &answers);
+        void abandonCreationEditor(Session &session, std::string_view message);
         void showRaceMenu(Session &session);
         void showClassMenu(Session &session);
+        void openCreationStatEditor(Session &session);
         void showRoom(Session &session);
         void appendPrompt(Session &session);
         void releaseHelpPage(Session &session);

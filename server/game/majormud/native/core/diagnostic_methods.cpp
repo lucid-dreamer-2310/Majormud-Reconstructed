@@ -33,23 +33,27 @@ void display_definition_list(bool namesOnly, RecordTable table, int limit, Recor
         ++count;
         const auto position = database.dfaAbs();
         database.dfaGetAbsLock(&record, position, 0, 0);
+        // Native prf boundaries: names-only is prf(dimWhite) then prf("%s\r");
+        // the numbered form is one prf("%s[%s%d%s]%s  %s\r") (one space from 10).
         if (namesOnly)
         {
             output.append(dimWhite);
+            output.append(std::string(record.name) + "\r");
         }
         else
         {
-            output.append(darkGray);
-            output.append("[");
-            output.append(brightWhite);
-            output.append(std::to_string(record.number));
-            output.append(darkGray);
-            output.append("]");
-            output.append(dimWhite);
-            output.append(record.number < 10 ? "  " : " ");
+            std::string line = darkGray;
+            line += "[";
+            line += brightWhite;
+            line += std::to_string(record.number);
+            line += darkGray;
+            line += "]";
+            line += dimWhite;
+            line += record.number < 10 ? "  " : " ";
+            line += record.name;
+            line += "\r";
+            output.append(line);
         }
-        output.append(record.name);
-        output.append("\r");
         output.tell_user(output.currentUser());
         found = database.dfaQueryNextPosition(0x38);
     }
@@ -296,10 +300,11 @@ void display_debug_room_stats(std::uint32_t roomNumber, std::uint32_t mapNumber,
     runtime.append("Room " + std::to_string(room->roomNumber) + "  Map: " + std::to_string(room->mapNumber) + "\r");
     runtime.append("This room as Area: Max: " + std::to_string(room->areaMaximumAt5BE) +
                    "  Current: " + std::to_string(room->areaRecoveryStateAt5C0) + "\r");
+    // One native prf; the group name is an unbounded table lookup natively (the table ends at index 38).
     runtime.append("Min: " + std::to_string(room->generatorArgumentAt462) +
-                   " Max: " + std::to_string(room->levelOrGeneratorMaximumAt464) + " Group: ");
-    runtime.append(generator_group_name(room->generatorOwnerAt560));
-    runtime.append(" by Number: " + std::to_string(static_cast<std::int32_t>(room->generatorMonsterAt468)) + "\r");
+                   " Max: " + std::to_string(room->levelOrGeneratorMaximumAt464) + " Group: " +
+                   std::string(generator_group_name(room->generatorOwnerAt560)) +
+                   " by Number: " + std::to_string(static_cast<std::int32_t>(room->generatorMonsterAt468)) + "\r");
     runtime.append("Room Max: " + std::to_string(static_cast<unsigned char>(room->maximumRegenerationAt55C)) +
                    "  Current: " + std::to_string(room->regenerationCountAt606) +
                    "  Last Killed: " + runtime.formatTime(pack_room_kill_time(room->lastKilledMinutesAt562)) +

@@ -11,17 +11,34 @@ namespace wccmmud
 namespace
 {
 
+// CW3220MT.DLL _atol accumulates decimal digits in the low DWORD without
+// saturation and negates it for a leading minus; its class-table index also
+// skips even bytes of 0x80 and above before the sign.
 std::int32_t parseLong(const char *source)
 {
-    // MSVC's long is the 32-bit value stored by the original DLL.
-    return static_cast<std::int32_t>(std::strtol(source, nullptr, 10));
-}
-
-void copyCommandKey(char *source, IniCommandKey &destination)
-{
-    // Native code writes this terminator into the fgets buffer before strcpy.
-    source[15] = '\0';
-    std::strcpy(destination.data(), source);
+    auto *cursor = reinterpret_cast<const unsigned char *>(source);
+    const auto isSpace = [](unsigned char ch)
+    { return (ch >= 9 && ch <= 13) || ch == ' ' || (ch >= 0x80 && (ch & 1u) == 0); };
+    while (isSpace(*cursor))
+    {
+        ++cursor;
+    }
+    const bool negative = *cursor == '-';
+    if (*cursor == '+' || *cursor == '-')
+    {
+        ++cursor;
+    }
+    std::uint32_t bits = 0;
+    while (*cursor >= '0' && *cursor <= '9')
+    {
+        bits = bits * 10u + static_cast<std::uint32_t>(*cursor - '0');
+        ++cursor;
+    }
+    if (negative)
+    {
+        bits = 0u - bits;
+    }
+    return bits <= 0x7fffffffu ? static_cast<std::int32_t>(bits) : -1 - static_cast<std::int32_t>(0xffffffffu - bits);
 }
 
 void clearCommandKey(IniCommandKey &key)
@@ -57,6 +74,18 @@ void parse_ini_setting_line(std::array<char, 100> &line, IniSettings &settings, 
     }
 
     const auto matches = [&](const char *key) { return text.sameto(key, input) != 0; };
+    // Native code writes a terminator at value byte 15 of the fgets buffer
+    // before strcpy. With the equals sign at index 84 or later that byte lies
+    // beyond the 100-byte buffer (native stack write); the value is then
+    // already shorter than fifteen characters, so the write is skipped here.
+    const auto copyCommandKey = [&](char *value, IniCommandKey &destination)
+    {
+        if (value + 15 < line.data() + line.size())
+        {
+            value[15] = '\0';
+        }
+        std::strcpy(destination.data(), value);
+    };
     const auto byteValue = [&] { return static_cast<std::uint8_t>(parseLong(source)); };
 
     if (matches("TRACK_LIMITED"))
@@ -209,9 +238,7 @@ void parse_ini_setting_line(std::array<char, 100> &line, IniSettings &settings, 
 }
 
 // 004769e5.
-void reload_ini_settings(IniSettings &settings, MudAddonRegistry &addons, const char *turnNumber,
-                         RegistrationEncodingState &encoding, AddonCommandMap &commands, TextPrimitives &text,
-                         const char *iniPath, const char *addonPath)
+void reload_ini_settings(IniSettings &settings, IniReloadChildren &children, const char *iniPath)
 {
     std::FILE *file = std::fopen(iniPath, "rt");
 
@@ -259,21 +286,59 @@ void reload_ini_settings(IniSettings &settings, MudAddonRegistry &addons, const 
             if (std::fgets(line.data(), static_cast<int>(line.size()), file))
             {
                 line[99] = '\0';
-                parse_ini_setting_line(line, settings, text);
+                children.parseLine(line, settings);
             }
         }
         std::fclose(file);
     }
 
-    initialize_mud_addons(addons);
+    children.initializeAddons();
     if (settings.tournamentPlay == 0)
     {
         settings.tournamentPlay = 1;
     }
-    else if (settings.tournamentPlay == 2 && !addon_is_available(15, turnNumber, encoding, commands, text, addonPath))
+    else if (settings.tournamentPlay == 2 && !children.addonIsAvailable(15))
     {
         settings.tournamentPlay = 1;
     }
+}
+
+void reload_ini_settings(IniSettings &settings, MudAddonRegistry &addons, const char *turnNumber,
+                         RegistrationEncodingState &encoding, AddonCommandMap &commands, TextPrimitives &text,
+                         const char *iniPath, const char *addonPath)
+{
+    class Children final : public IniReloadChildren
+    {
+        public:
+            Children(MudAddonRegistry &addons, const char *turnNumber, RegistrationEncodingState &encoding,
+                     AddonCommandMap &commands, TextPrimitives &text, const char *addonPath)
+                : m_addons(addons), m_turnNumber(turnNumber), m_encoding(encoding), m_commands(commands),
+                  m_text(text), m_addonPath(addonPath)
+            {
+            }
+            void parseLine(std::array<char, 100> &line, IniSettings &settings) override
+            {
+                parse_ini_setting_line(line, settings, m_text);
+            }
+            void initializeAddons() override
+            {
+                initialize_mud_addons(m_addons);
+            }
+            bool addonIsAvailable(std::uint32_t addon) override
+            {
+                return addon_is_available(addon, m_turnNumber, m_encoding, m_commands, m_text, m_addonPath);
+            }
+
+        private:
+            MudAddonRegistry &m_addons;
+            const char *m_turnNumber;
+            RegistrationEncodingState &m_encoding;
+            AddonCommandMap &m_commands;
+            TextPrimitives &m_text;
+            const char *m_addonPath;
+    };
+    Children children(addons, turnNumber, encoding, commands, text, addonPath);
+    reload_ini_settings(settings, children, iniPath);
 }
 
 } // namespace wccmmud

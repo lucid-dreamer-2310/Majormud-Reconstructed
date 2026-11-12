@@ -93,9 +93,8 @@ void setLimit(std::uint8_t &destination, const char *source, std::string_view la
     // TODO: fix (native behavior): negative values are not clamped and wrap
     // through the low byte (for example, -1 becomes 255).
     destination = static_cast<std::uint8_t>(value);
-    runtime.append(label);
-    runtime.append(std::to_string(static_cast<unsigned>(destination)));
-    runtime.append("\r");
+    // One native prf: "<label>%d\r".
+    runtime.append(std::string(label) + std::to_string(static_cast<unsigned>(destination)) + "\r");
     runtime.tell_user(runtime.currentUser());
 }
 
@@ -472,7 +471,7 @@ void setGang(PlayerRecord &player, const char *value, SetCommandRuntime &runtime
         player.flagsAt7D4 |= 0x0008u;
         tell(runtime, "You will now only see online gang members.\r");
     }
-    else if (matches(runtime, value, "All"))
+    else if (matches(runtime, value, "all"))
     {
         player.flagsAt7D4 &= 0xfff7u;
         tell(runtime, "You will now see all gang members.\r");
@@ -493,9 +492,7 @@ void setPalette(PlayerRecord &player, const char *value, SetCommandRuntime &runt
             continue;
         }
         player.colourModeAt7D0 = palette;
-        runtime.append("You will now use colour palette number ");
-        runtime.append(text);
-        runtime.append(".\r");
+        runtime.append("You will now use colour palette number " + text + ".\r"); // one native string per palette
         runtime.tell_user(runtime.currentUser());
         return;
     }
@@ -570,9 +567,9 @@ void setTalk(const char *value, SetCommandRuntime &runtime, const SetCommandSett
     else if (matches(runtime, value, "slow"))
     {
         set_talk_mode(user, 0, runtime);
-        runtime.append("To talk to the room, you must begin your line with a ");
-        runtime.append(std::string(1, settings.roomSpeechPrefix));
-        runtime.append("\r");
+        // One native prf with %c.
+        runtime.append(std::string("To talk to the room, you must begin your line with a ") +
+                       settings.roomSpeechPrefix + "\r");
         runtime.tell_user(user);
     }
     else
@@ -694,7 +691,7 @@ void saveCustomStatline(PlayerRecord &player, std::size_t argumentIndex, std::ui
     }
     runtime.setCustomStatline(user, text);
     const bool includeExperience = (player.flagsAt700 & 0x0400u) != 0 && settings.keepExperienceEnabled;
-    save_permanent_info(user, includeExperience, permanentStore, runtime);
+    runtime.savePermanentInfo(user, includeExperience, permanentStore);
 }
 
 void handleLongForm(PlayerRecord &player, GenericRecordStore &permanentStore, SetCommandRuntime &runtime,

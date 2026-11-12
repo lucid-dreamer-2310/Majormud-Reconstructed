@@ -1,5 +1,7 @@
 #include "credit_methods.hpp"
 
+#include <string>
+
 namespace wccmmud
 {
 
@@ -54,11 +56,12 @@ void deduct_exempt_credits(int user, ExemptCreditRuntime &runtime)
         runtime.savePlayer(user);
         runtime.exitFullscreen(user);
     }
+    // Four native prf calls.
     runtime.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
-                   "\x1b[[\x1b[1;31m| \b \b \b \b]"
-                   "You have run out of credits for Major Mud.\r"
-                   "\r\x1b[1;30m[\x1b[0mMAJORMUD\x1b[1;30m]\x1b[0m: "
-                   "\x1b[[\x1b[0;37;40m| \b \b \b \b \b]");
+                   "\x1b[[\x1b[1;31m| \b \b \b \b]");
+    runtime.append("You have run out of credits for Major Mud.\r");
+    runtime.append("\r\x1b[1;30m[\x1b[0mMAJORMUD\x1b[1;30m]\x1b[0m: ");
+    runtime.append("\x1b[[\x1b[0;37;40m| \b \b \b \b \b]");
     runtime.tell_user(user);
 
     if (!active)
@@ -72,11 +75,9 @@ void deduct_exempt_credits(int user, ExemptCreditRuntime &runtime)
         if (!runtime.departureAnnouncementSuppressed(user))
         {
             runtime.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]");
-            if (player)
-            {
-                runtime.append(player->name);
-            }
-            runtime.append(" just left the Realm.\r");
+            // One native prf: "%s just left the Realm.\r" with the player's first name. Without a player
+            // record the DLL formats the name from address 0x1e (a null-pointer read); the C++ prints no name.
+            runtime.append(std::string(player ? player->name : "") + " just left the Realm.\r");
             runtime.tellGame(user);
         }
     }

@@ -29,14 +29,23 @@ class TitleFormatter
         // Imported depad's behavior is provided by the host, not guessed here.
         virtual void depad(std::string &text) = 0;
 };
+// Recovered name for FUN_0046d968. Returns owned text instead of global scratch.
+std::string get_class_title(std::uint32_t classId, std::int32_t level, std::uint8_t sex, ClassRecords &classes,
+                            TextBlockTable &blocks, TitleFormatter &formatter);
+
 class CharacterRuntime : public TitleFormatter
 {
     public:
         virtual std::uint8_t accountSex(int user) = 0; // uacoff(user)->byte at +0xd5
+        // Children of roll_stats, reached through defaults so controlled comparisons can record them.
+        virtual void rollSecondaryStats(int user, PlayerRecords &players, SpellRecords &spells, RaceRecords &races,
+                                        ClassRecords &classes, ItemRecords &items, DynamicPlayerStats &dynamic);
+        virtual std::string classTitle(std::uint32_t classId, std::int32_t level, std::uint8_t sex,
+                                       ClassRecords &classes, TextBlockTable &blocks)
+        {
+            return get_class_title(classId, level, sex, classes, blocks, *this);
+        }
 };
-// Recovered name for FUN_0046d968. Returns owned text instead of global scratch.
-std::string get_class_title(std::uint32_t classId, std::int32_t level, std::uint8_t sex, ClassRecords &classes,
-                            TextBlockTable &blocks, TitleFormatter &formatter);
 void roll_stats(int user, PlayerRecords &players, SpellRecords &spells, RaceRecords &races, ClassRecords &classes,
                 ItemRecords &items, DynamicPlayerStats &dynamic, TextBlockTable &blocks, CharacterRuntime &runtime);
 
@@ -72,6 +81,15 @@ class RoomEntryRuntime : public BufferedGameOutput, public GameSessions, public 
                                               std::int32_t monsterNumber, std::int32_t argument5,
                                               std::int32_t maximumActive, std::int32_t sourceUser,
                                               std::int32_t argument8, bool fromSpell) = 0;
+        // Verified children, separable so a check can record them; the defaults call the production methods.
+        virtual void killAutocombatAgainst(int target, AutocombatState &combat)
+        {
+            kill_autocombat_against(target, combat, *this, *this);
+        }
+        virtual void killAutocombat(int user, bool clampEnergy, AutocombatState &combat)
+        {
+            kill_autocombat(user, clampEnergy, combat, *this);
+        }
 };
 bool user_allowed_in_room(int user, std::uint32_t room, std::uint32_t map, std::int32_t previousRoomType,
                           bool skipRestrictions, AutocombatState &combat, const EvilEntry *evil,

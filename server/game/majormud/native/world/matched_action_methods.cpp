@@ -40,15 +40,14 @@ std::int16_t signedWord(std::uint16_t bits)
     return static_cast<std::int16_t>(static_cast<std::int32_t>(bits) - 0x10000);
 }
 
-void displayOptionalMessage(const char *argument, int user, const PlayerRecord &player, MatchedActionServices services,
+void displayOptionalMessage(const char *argument, int user, const PlayerRecord &player, MatchedActionServices &services,
                             MatchedActionRuntime &runtime)
 {
     if (!argument)
     {
         return;
     }
-    display_action_message(static_cast<std::uint32_t>(runtime.atol(argument)), user, &player, services.messages,
-                           runtime);
+    runtime.matchedMessage(static_cast<std::uint32_t>(runtime.atol(argument)), user, &player, services);
 }
 
 bool playerHasItem(const PlayerRecord &player, std::uint32_t item)
@@ -114,12 +113,12 @@ void restoreTakenItems(int user, const std::array<std::uint32_t, 100> &removed, 
 
 bool userHasAbility(std::uint32_t ability, int user, MatchedActionRuntime &runtime)
 {
-    return user_has_ability(ability, user, nullptr, runtime, runtime, runtime, runtime, runtime);
+    return runtime.matchedHasAbility(ability, user);
 }
 
 std::int32_t userAbilityValue(std::uint32_t ability, int user, MatchedActionRuntime &runtime)
 {
-    return get_user_ability_value(ability, user, nullptr, 0, nullptr, runtime, runtime, runtime, runtime, runtime);
+    return runtime.matchedAbilityValue(ability, user);
 }
 
 } // namespace
@@ -152,8 +151,7 @@ std::uint8_t perform_matched_action(int user, char *commands, const MatchedActio
 
         if (is("price"))
         {
-            result = action_deduct_copper(user, player, command, next, runtime, runtime, services.messages, runtime,
-                                          services.currencyNames, settings.currencyRates);
+            result = runtime.matchedPrice(user, player, command, next, services, settings);
             if (result == 2)
             {
                 restoreTakenItems(user, removedItems, settings, runtime);
@@ -210,7 +208,7 @@ std::uint8_t perform_matched_action(int user, char *commands, const MatchedActio
                     player->abilityValues[slot] = static_cast<std::int16_t>(value);
                     if (ability == 160)
                     {
-                        (void)add_spell_to_spellbook(user, static_cast<std::uint32_t>(value), runtime);
+                        runtime.matchedAddSpell(user, static_cast<std::uint32_t>(value));
                     }
                 }
                 if (!found)
@@ -225,17 +223,21 @@ std::uint8_t perform_matched_action(int user, char *commands, const MatchedActio
             result = 1;
             const auto *abilityText = nextArgument(command, runtime);
             const auto *valueText = nextArgument(abilityText, runtime);
-            if (abilityText && valueText &&
-                !add_player_ability_value(player, static_cast<std::int16_t>(runtime.atol(abilityText)),
-                                          static_cast<std::int16_t>(runtime.atol(valueText))))
+            if (abilityText && valueText)
             {
-                stopActionChain(next);
-                result = 2;
+                // The ability is parsed before the value.
+                const auto ability = static_cast<std::int16_t>(runtime.atol(abilityText));
+                const auto value = static_cast<std::int16_t>(runtime.atol(valueText));
+                if (!runtime.matchedAddAbility(player, ability, value))
+                {
+                    stopActionChain(next);
+                    result = 2;
+                }
             }
         }
         else if (is("teleport"))
         {
-            result = action_teleport(user, *player, command, next, runtime, runtime);
+            result = runtime.matchedTeleport(user, *player, command, next);
         }
         else if (is("removeability"))
         {
@@ -253,8 +255,8 @@ std::uint8_t perform_matched_action(int user, char *commands, const MatchedActio
                     found = true;
                     if (ability == 160)
                     {
-                        purge_spell_from_spellbook(*player, static_cast<std::uint32_t>(static_cast<std::int32_t>(
-                                                                player->abilityValues[slot])));
+                        runtime.matchedPurgeSpell(*player, static_cast<std::uint32_t>(static_cast<std::int32_t>(
+                                                               player->abilityValues[slot])));
                     }
                     player->abilityIds[slot] = 0;
                     player->abilityValues[slot] = 0;
@@ -312,8 +314,7 @@ std::uint8_t perform_matched_action(int user, char *commands, const MatchedActio
         }
         else if (is("needmonster"))
         {
-            result = action_check_monster_template(user, *player, command, next, runtime, runtime, runtime,
-                                                   services.messages, runtime);
+            result = runtime.matchedNeedMonster(user, *player, command, next, services);
         }
         else if (is("summon"))
         {
@@ -426,7 +427,9 @@ std::uint8_t perform_matched_action(int user, char *commands, const MatchedActio
                 }
                 else if (const auto *valueText = nextArgument(abilityText, runtime))
                 {
-                    if (userAbilityValue(ability, user, runtime) < runtime.atol(valueText))
+                    // The required value is parsed before the ability value is read.
+                    const auto required = runtime.atol(valueText);
+                    if (userAbilityValue(ability, user, runtime) < required)
                     {
                         stopActionChain(next);
                         result = 2;
@@ -643,9 +646,11 @@ std::uint8_t perform_matched_action(int user, char *commands, const MatchedActio
             if (abilityText && messageText)
             {
                 const auto ability = static_cast<std::uint32_t>(runtime.atol(abilityText));
+                // The message number is parsed before the ability test.
+                const auto message = static_cast<std::uint32_t>(runtime.atol(messageText));
                 if (userHasAbility(ability, user, runtime))
                 {
-                    displayOptionalMessage(messageText, user, *player, services, runtime);
+                    runtime.matchedMessage(message, user, player, services);
                     stopActionChain(next);
                     result = 2;
                 }
@@ -660,17 +665,19 @@ std::uint8_t perform_matched_action(int user, char *commands, const MatchedActio
             const auto *exitText = nextArgument(actionText, runtime);
             if (roomText && messageText && actionText && exitText)
             {
+                // All four numbers are parsed, in order, before the exit range test.
+                const auto roomNumber = static_cast<std::uint32_t>(runtime.atol(roomText));
+                const auto message = static_cast<std::uint32_t>(runtime.atol(messageText));
+                const auto action = runtime.atol(actionText);
                 const auto exit = runtime.atol(exitText);
                 if (exit >= 0 && exit <= 10)
                 {
-                    auto *room =
-                        runtime.get_room_data(static_cast<std::uint32_t>(runtime.atol(roomText)), player->mapNumber);
+                    auto *room = runtime.get_room_data(roomNumber, player->mapNumber);
                     if (room)
                     {
                         // TODO: fix (native behavior): exit 10 is accepted even
                         // though RoomRecord has ten exits indexed 0 through 9.
-                        runtime.performRemoteExitAction(room, static_cast<std::uint32_t>(runtime.atol(messageText)),
-                                                        runtime.atol(actionText), exit);
+                        runtime.performRemoteExitAction(room, message, action, exit);
                     }
                 }
             }
@@ -680,8 +687,8 @@ std::uint8_t perform_matched_action(int user, char *commands, const MatchedActio
             result = 1;
             if (const auto *blockText = nextArgument(command, runtime))
             {
-                result = perform_random_text_block(user, static_cast<std::uint32_t>(runtime.atol(blockText)),
-                                                   services.textBlocks, runtime, runtime, runtime, runtime);
+                result = runtime.matchedRandomText(user, static_cast<std::uint32_t>(runtime.atol(blockText)),
+                                                   services);
                 if (result == 2)
                 {
                     stopActionChain(next);
@@ -699,13 +706,11 @@ std::uint8_t perform_matched_action(int user, char *commands, const MatchedActio
         }
         else if (is("testskill"))
         {
-            result = action_testskill(user, *player, command, next, 0, runtime, services.textBlocks, runtime,
-                                      services.messages, runtime, runtime);
+            result = runtime.matchedSkill(user, *player, command, next, 0, services);
         }
         else if (is("checkskill"))
         {
-            result = action_testskill(user, *player, command, next, 1, runtime, services.textBlocks, runtime,
-                                      services.messages, runtime, runtime);
+            result = runtime.matchedSkill(user, *player, command, next, 1, services);
         }
         else if (is("givecoins"))
         {
@@ -749,16 +754,15 @@ std::uint8_t perform_matched_action(int user, char *commands, const MatchedActio
         }
         else if (is("checkspell"))
         {
-            result = action_checkspell(user, *player, command, next, runtime, services.textBlocks, runtime);
+            result = runtime.matchedCheckSpell(user, *player, command, next, services);
         }
         else if (is("flag"))
         {
-            result = action_player_flag(user, *player, command, next, runtime, services.messages, runtime);
+            result = runtime.matchedFlag(user, *player, command, next, services);
         }
         else if (is("learnspell"))
         {
-            result = action_learnspell(user, *player, command, next, runtime, runtime, runtime, runtime,
-                                       services.equipmentUse, runtime);
+            result = runtime.matchedLearnSpell(user, *player, command, next, services);
         }
 
         if (next)
@@ -771,6 +775,85 @@ std::uint8_t perform_matched_action(int user, char *commands, const MatchedActio
         }
     }
     return static_cast<std::uint8_t>(result);
+}
+
+std::uint8_t MatchedActionRuntime::matchedPrice(int user, PlayerRecord *player, const char *command, char *&next,
+                                                MatchedActionServices &services, const MatchedActionSettings &settings)
+{
+    return action_deduct_copper(user, player, command, next, *this, *this, services.messages, *this,
+                                services.currencyNames, settings.currencyRates);
+}
+
+std::uint8_t MatchedActionRuntime::matchedTeleport(int user, PlayerRecord &player, const char *command, char *&next)
+{
+    return action_teleport(user, player, command, next, *this, *this);
+}
+
+std::uint8_t MatchedActionRuntime::matchedNeedMonster(int user, PlayerRecord &player, const char *command, char *&next,
+                                                      MatchedActionServices &services)
+{
+    return action_check_monster_template(user, player, command, next, *this, *this, *this, services.messages, *this);
+}
+
+std::uint8_t MatchedActionRuntime::matchedSkill(int user, PlayerRecord &player, const char *command, char *&next,
+                                                std::uint8_t mode, MatchedActionServices &services)
+{
+    return action_testskill(user, player, command, next, mode, *this, services.textBlocks, *this, services.messages,
+                            *this, *this);
+}
+
+std::uint8_t MatchedActionRuntime::matchedCheckSpell(int user, PlayerRecord &player, const char *command, char *&next,
+                                                     MatchedActionServices &services)
+{
+    return action_checkspell(user, player, command, next, *this, services.textBlocks, *this);
+}
+
+std::uint8_t MatchedActionRuntime::matchedFlag(int user, PlayerRecord &player, const char *command, char *&next,
+                                               MatchedActionServices &services)
+{
+    return action_player_flag(user, player, command, next, *this, services.messages, *this);
+}
+
+std::uint8_t MatchedActionRuntime::matchedLearnSpell(int user, PlayerRecord &player, const char *command, char *&next,
+                                                     MatchedActionServices &services)
+{
+    return action_learnspell(user, player, command, next, *this, *this, *this, *this, services.equipmentUse, *this);
+}
+
+std::uint8_t MatchedActionRuntime::matchedRandomText(int user, std::uint32_t block, MatchedActionServices &services)
+{
+    return perform_random_text_block(user, block, services.textBlocks, *this, *this, *this, *this);
+}
+
+void MatchedActionRuntime::matchedMessage(std::uint32_t message, int user, const PlayerRecord *player,
+                                          MatchedActionServices &services)
+{
+    display_action_message(message, user, player, services.messages, *this);
+}
+
+bool MatchedActionRuntime::matchedAddAbility(PlayerRecord *player, std::int16_t ability, std::int16_t value)
+{
+    return add_player_ability_value(player, ability, value);
+}
+
+void MatchedActionRuntime::matchedAddSpell(int user, std::uint32_t spell)
+{
+    (void)add_spell_to_spellbook(user, spell, *this);
+}
+
+void MatchedActionRuntime::matchedPurgeSpell(PlayerRecord &player, std::uint32_t spell)
+{
+    purge_spell_from_spellbook(player, spell);
+}
+
+bool MatchedActionRuntime::matchedHasAbility(std::uint32_t ability, int user)
+{
+    return user_has_ability(ability, user, nullptr, *this, *this, *this, *this, *this);
+}
+
+std::int32_t MatchedActionRuntime::matchedAbilityValue(std::uint32_t ability, int user)
+{
+    return get_user_ability_value(ability, user, nullptr, 0, nullptr, *this, *this, *this, *this, *this);
 }
 
 } // namespace wccmmud

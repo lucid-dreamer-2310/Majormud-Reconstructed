@@ -21,6 +21,10 @@ class PartyDisplayRuntime : public PlayerRecords,
                             public RecordDatabase,
                             public BufferedGameOutput
 {
+    public:
+        // Verified child get_class_name (00423f18), separable so a check can record it; the default reads the
+        // profession table through this runtime's database.
+        virtual const char *className(std::uint32_t number);
 };
 void display_party(int user, PartyDisplayRuntime &runtime);
 

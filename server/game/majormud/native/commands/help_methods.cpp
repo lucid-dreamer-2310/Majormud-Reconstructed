@@ -8,8 +8,8 @@ namespace wccmmud
 namespace
 {
 
-constexpr auto topicsHeading = "\x1b[[\x1b[0;37;40m| \b \b \b \b \b]"
-                               "The following help topics are currently available: \r";
+constexpr auto topicsPrefix = "\x1b[[\x1b[0;37;40m| \b \b \b \b \b]";
+constexpr auto topicsHeading = "The following help topics are currently available: \r";
 constexpr auto sentinel = "Help ?";
 
 bool matches(const char *query, const char *choices, HelpRuntime &runtime)
@@ -90,6 +90,8 @@ bool display_experience_help(HelpRuntime &runtime)
 
 void display_topic_list(HelpRuntime &runtime)
 {
+    // Two native prf calls.
+    runtime.append(topicsPrefix);
     runtime.append(topicsHeading);
     runtime.tell_user(runtime.currentUser());
 
@@ -110,8 +112,7 @@ void display_topic_list(HelpRuntime &runtime)
                 runtime.append("\r");
                 width = 0;
             }
-            runtime.append(*option);
-            runtime.append(".\r");
+            runtime.append(*option + ".\r"); // one native prf("%s.\r")
             runtime.tell_user(runtime.currentUser());
             break;
         }
@@ -130,13 +131,32 @@ void display_topic_list(HelpRuntime &runtime)
             runtime.append("\r");
             width = option->size() + 2;
         }
-        runtime.append(*option);
-        runtime.append(", ");
+        runtime.append(*option + ", "); // one native prf("%s, ")
         runtime.tell_user(runtime.currentUser());
     }
 }
 
 } // namespace
+
+void HelpRuntime::displayClassList()
+{
+    display_class_list(true, *this, *this);
+}
+
+void HelpRuntime::displayRaceList()
+{
+    display_race_list(true, *this, *this);
+}
+
+void HelpRuntime::displayConversionRates(const CurrencyRates &rates, const CurrencyNames &currencyNames)
+{
+    display_conversion_rates(currentUser(), rates, currencyNames, *this);
+}
+
+void HelpRuntime::displayListOfActions(const ActionNameIndex &actions)
+{
+    display_list_of_actions(actions, *this);
+}
 
 // 0044b880. The native routine scans at most 1,000 string-table pairs. Its
 // "Help ?" entry is the sentinel that distinguishes an unknown topic from a
@@ -189,22 +209,22 @@ void help_text(const char *topic, HelpRuntime &runtime, const ActionNameIndex &a
     }
     else if (matches(topic, "classes", runtime))
     {
-        display_class_list(true, runtime, runtime);
+        runtime.displayClassList();
         result = 1;
     }
     else if (matches(topic, "races", runtime))
     {
-        display_race_list(true, runtime, runtime);
+        runtime.displayRaceList();
         result = 1;
     }
     else if (matches(topic, "conversion exchange rates", runtime))
     {
-        display_conversion_rates(runtime.currentUser(), rates, currencyNames, runtime);
+        runtime.displayConversionRates(rates, currencyNames);
         result = 1;
     }
     else if (matches(topic, "actions", runtime))
     {
-        display_list_of_actions(actions, runtime);
+        runtime.displayListOfActions(actions);
         result = 1;
     }
 

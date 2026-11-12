@@ -99,7 +99,9 @@ void create_monsters(MonsterCreationState &state, MonsterCreationRuntime &runtim
         {
             if (userCount == 0)
             {
-                monsterCount = countRoomMonsters(*room);
+                // The original adds to the count it may have read from a matching cache entry. That entry's user
+                // count is zero only when 256 users in one room wrap the byte, and then the monster count grows.
+                monsterCount += countRoomMonsters(*room);
                 for (std::int32_t candidate = 0; candidate < runtime.terminalCount(); ++candidate)
                 {
                     if (!is_active_game_user(candidate, runtime))

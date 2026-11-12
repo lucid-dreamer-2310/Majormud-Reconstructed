@@ -54,6 +54,32 @@ class AnyAttackRuntime : public CombatRuntime,
                                                std::int32_t &targetType, std::uint32_t &auxiliary,
                                                std::int32_t &ordinal, std::uint32_t flags) = 0;
         virtual bool displayProtectedReason(const PlayerRecord &player) = 0;
+        // Verified children, separable so a controlled check can record them; the defaults call the production
+        // methods. The original discards the encumbrance result.
+        virtual void encumbrance(PlayerRecord &player)
+        {
+            get_encumbrance_percent(-1, &player, *this, *this);
+        }
+        virtual bool inAutocombat(int user, const AutocombatState &combat)
+        {
+            return is_inside_autocombat(user, combat);
+        }
+        virtual void stopAutocombat(int user, bool clampEnergy, AutocombatState &combat)
+        {
+            kill_autocombat(user, clampEnergy, combat, *this);
+        }
+        virtual bool resumeAutocombat(int user, std::uint8_t casting, AutocombatState &combat)
+        {
+            return restart_autocombat(user, casting, combat, *this, *this, *this, *this, *this);
+        }
+        virtual bool combattingUser(int user, int target, const AutocombatState &combat)
+        {
+            return is_combatting_user(user, target, combat);
+        }
+        virtual std::int32_t currentAttackType(int user, const AutocombatState &combat)
+        {
+            return get_my_attack_type(user, combat);
+        }
 };
 std::uint32_t cmd_any_attack(PlayerRecord *player, AttackCommandState &attackState, AutocombatState &autocombat,
                              MultipleOptions &options, std::uint8_t combatRoomPolicy, AnyAttackRuntime &runtime);

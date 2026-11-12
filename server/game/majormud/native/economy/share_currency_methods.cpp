@@ -31,7 +31,9 @@ constexpr auto outputPrefix = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]";
 } // namespace
 
 // 0046d254. The giver is included in the divisor and keeps the remainder.
-// Eligibility is evaluated again during distribution, as in the DLL.
+// Eligibility is evaluated again during distribution, as in the DLL. An
+// unknown currency reports the internal error at each of the three balance
+// updates and otherwise runs the whole command, as the original does.
 std::uint32_t share_currency(int user, std::uint32_t amount, std::int32_t currency, bool withRoom,
                              const CurrencyNames &names, ShareCurrencyRuntime &runtime)
 {
@@ -41,16 +43,18 @@ std::uint32_t share_currency(int user, std::uint32_t amount, std::int32_t curren
         return 0;
     }
     auto *giverBalance = currency_balance(*giver, currency);
-    if (!giverBalance)
+    if (giverBalance)
+    {
+        if (amount > *giverBalance)
+        {
+            amount = *giverBalance;
+        }
+        *giverBalance -= amount;
+    }
+    else
     {
         runtime.internalError(user, "share_currency");
-        return 1;
     }
-    if (amount > *giverBalance)
-    {
-        amount = *giverBalance;
-    }
-    *giverBalance -= amount;
     if (amount == 0)
     {
         runtime.append(outputPrefix);
@@ -66,7 +70,7 @@ std::uint32_t share_currency(int user, std::uint32_t amount, std::int32_t curren
             return nullptr;
         }
         auto *recipient = runtime.get_player(memberUser);
-        if (!recipient || !is_active_game_user(memberUser, runtime))
+        if (!recipient || !runtime.activeGameUser(memberUser))
         {
             memberUser = -1;
             return nullptr;
@@ -79,7 +83,7 @@ std::uint32_t share_currency(int user, std::uint32_t amount, std::int32_t curren
     };
     const auto eligibleRoomUser = [&](int otherUser) -> PlayerRecord *
     {
-        if (otherUser == user || !is_active_game_user(otherUser, runtime))
+        if (otherUser == user || !runtime.activeGameUser(otherUser))
         {
             return nullptr;
         }
@@ -119,17 +123,32 @@ std::uint32_t share_currency(int user, std::uint32_t amount, std::int32_t curren
 
     const auto perPerson = static_cast<std::int32_t>(amount) / participants;
     const auto remainder = amount - static_cast<std::uint32_t>(perPerson * participants);
-    *giverBalance += remainder + static_cast<std::uint32_t>(perPerson);
+    if (giverBalance)
+    {
+        *giverBalance += remainder + static_cast<std::uint32_t>(perPerson);
+    }
+    else
+    {
+        runtime.internalError(user, "share_currency");
+    }
 
     const std::string giverName = giver->name;
     const auto map = giver->mapNumber;
     const auto room = giver->roomNumber;
     const auto amountText = std::to_string(perPerson);
-    const std::string currencyName(proper_currency_name(perPerson, static_cast<std::size_t>(currency), names));
+    // The name is only read for a recipient; an unknown currency has none.
+    const std::string currencyName(
+        giverBalance ? proper_currency_name(perPerson, static_cast<std::size_t>(currency), names) : std::string_view());
     const auto giveTo = [&](int otherUser, PlayerRecord &recipient)
     {
-        auto *recipientBalance = currency_balance(recipient, currency);
-        *recipientBalance += static_cast<std::uint32_t>(perPerson);
+        if (auto *recipientBalance = currency_balance(recipient, currency))
+        {
+            *recipientBalance += static_cast<std::uint32_t>(perPerson);
+        }
+        else
+        {
+            runtime.internalError(user, "share_currency");
+        }
         const std::string recipientName = recipient.name;
         runtime.append(outputPrefix);
         runtime.append("You gave " + recipientName + " " + amountText + " " + currencyName + "\r");

@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string_view>
 
 namespace wccmmud
@@ -63,5 +64,10 @@ std::uint32_t cmd_promote(PlayerRecord *player, GangCache &gangs, RecordDatabase
                           GangRankRuntime &runtime);
 std::uint32_t cmd_demote(PlayerRecord *player, GangCache &gangs, RecordDatabase &database, TextPrimitives &text,
                          GangRankRuntime &runtime);
+// The gang lookup as a callback, so a check can answer get_gang_data; the GangCache overloads forward here.
+std::uint32_t cmd_promote(PlayerRecord *player, const std::function<GangRecord *(const char *)> &lookup,
+                          RecordDatabase &database, TextPrimitives &text, GangRankRuntime &runtime);
+std::uint32_t cmd_demote(PlayerRecord *player, const std::function<GangRecord *(const char *)> &lookup,
+                         RecordDatabase &database, TextPrimitives &text, GangRankRuntime &runtime);
 
 } // namespace wccmmud

@@ -24,6 +24,18 @@ class RobUserRuntime : public InventorySearchRuntime,
         virtual void updateAllowedWornItems(PlayerRecord &player, int user) = 0;
         virtual void prfPrompt(int user) = 0;
         virtual const CurrencyNames &currencyNames() const = 0;
+
+        // Verified children, reached through default virtuals so a check can record them.
+        virtual bool robTargetAllowed(const PlayerRecord &robber, const PlayerRecord &victim, int user,
+                                      int targetUser);
+        virtual std::uint8_t robAddEvilPoints(int user, int targetUser, std::uint8_t mode);
+        virtual int robMatchCurrency(char *query);
+        virtual const ItemRecord *robFindItem(int targetUser, char *query, std::int32_t *uses,
+                                              MultipleOptions &options);
+        virtual void robTerminateMatches(MultipleOptions &options);
+        virtual bool robItemHasAbility(const ItemRecord *item);
+        virtual void robRemoveItem(int targetUser, std::uint32_t itemNumber, std::int32_t *uses);
+        virtual bool robAddItem(int user, std::int32_t uses, ItemRecord *item);
 };
 
 // 0041f48d. itemQuery is mutable because the inventory search edits it in

@@ -24,6 +24,10 @@ class ProfileRuntime : public PlayerRecords, public BufferedGameOutput
         // DAT_004790d4 and DAT_00482d98 respectively.
         virtual bool debugDisplayAvailable() const = 0;
         virtual bool partialExperienceRetentionEnabled() const = 0;
+
+        // setmbk(DAT_00479108) before the first line and rstmbk after tell_user.
+        virtual void selectMessageBlock() = 0;
+        virtual void resetMessageBlock() = 0;
 };
 
 // 0043ae7c. Render the saved display, communication, paging, and access

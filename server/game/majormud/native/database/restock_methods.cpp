@@ -227,13 +227,13 @@ void display_all_restocking_required(std::uint32_t shopNumber, const RestockStat
         ++displayed;
         const auto time = runtime.formatTime(static_cast<std::uint16_t>(node->dueTime));
         const auto date = runtime.formatDate(static_cast<std::uint16_t>(node->dueDate));
-        std::string line = "     [" + std::to_string(node->slot) + "] " + date + " " + time + " ";
+        // Native prf boundaries: "     [%d] %s %s ", optional "(%d)", then "\r".
+        runtime.append("     [" + std::to_string(node->slot) + "] " + date + " " + time + " ");
         if (shop)
         {
-            line += "(" + std::to_string(static_cast<std::int32_t>(shop->itemIds[node->slot])) + ")";
+            runtime.append("(" + std::to_string(static_cast<std::int32_t>(shop->itemIds[node->slot])) + ")");
         }
-        line += "\r";
-        runtime.append(line);
+        runtime.append("\r");
         runtime.tell_user(runtime.currentUser());
     }
     if (displayed > 0)

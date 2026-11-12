@@ -5,6 +5,7 @@
 #include "game_methods.hpp"
 #include "fullscreen_host_methods.hpp"
 #include "player_methods.hpp"
+#include "related_methods.hpp"
 #include "runtime_helpers.hpp"
 
 #include <cstdint>
@@ -49,6 +50,32 @@ class CharacterTickRuntime : public PendingCommandRuntime,
         virtual void clear_player(int user) = 0;
         virtual void tell_room(std::uint32_t map, std::uint32_t room, int argument3, int argument4, int argument5,
                                std::uint8_t argument6, std::uint8_t argument7, std::uint8_t argument8) = 0;
+
+        // Children of the tick reached through this runtime by default; the original-DLL runner records them.
+        virtual int directionPlayerTravelling(int trackedUser, int viewerUser)
+        {
+            return direction_player_travelling(trackedUser, viewerUser, *this, *this);
+        }
+        virtual void cleanupWhenUserLeaves(int user)
+        {
+            cleanup_when_user_leaves(user, *this, *this);
+        }
+        virtual void leaveFullscreenHostMode(int user)
+        {
+            leave_fullscreen_host_mode(user, fullscreen_host());
+        }
+        virtual void unpauseFullscreenUser()
+        {
+            unpause_fullscreen_user(*this);
+        }
+        virtual void rebuildActiveUserOrder(ActiveUserListState &userList)
+        {
+            rebuild_active_user_order(*this, *this, userList);
+        }
+        virtual void executePendingCommand(int user, PendingCommands &pendingCommands)
+        {
+            execute_pending_command(user, pendingCommands, *this);
+        }
 };
 
 // Recovered from 00422b6b. One invocation advances rest, meditation, daze,

@@ -167,13 +167,15 @@ bool deduct_currency(int user, Currency requested, bool describe, PlayerRecords 
             {
                 output.append(",");
             }
-            output.append(" ");
-            output.append(unsigned_text(amount));
-            output.append(" ");
-            // 0041EF73 pushes DAT_00482CDC directly for runic coins; the
-            // other four denominations call proper_currency_name.
-            output.append(index == 4 ? std::string_view(names.plural[4])
-                                     : proper_currency_name(static_cast<std::int32_t>(amount), index, names));
+            // One prf(" %s %s") per denomination (0047f718). 0041EF73 pushes
+            // DAT_00482CDC directly for runic coins; the other four
+            // denominations call proper_currency_name.
+            std::string text(" ");
+            text += unsigned_text(amount);
+            text += ' ';
+            text += index == 4 ? std::string_view(names.plural[4])
+                               : proper_currency_name(static_cast<std::int32_t>(amount), index, names);
+            output.append(text);
             wroteAny = true;
         };
         appendAmount(removed.runic, 4);
@@ -426,12 +428,17 @@ void display_shop_items(std::uint32_t shopNumber, int user, ShopRecords &shops, 
     constexpr auto clearLine = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]";
     constexpr auto green = "\x1b[[\x1b[0;32m| \b \b \b \b]";
     constexpr auto cyan = "\x1b[[\x1b[36m| \b \b \b]";
+    // The item rows use the plain green (0x482ea6), not the header green (0x483538).
+    constexpr auto rowGreen = "\x1b[[\x1b[32m| \b \b \b]";
     constexpr auto brightRed = "\x1b[[\x1b[1;31;40m| \b \b \b \b \b]";
     if (shop->typeAtCC == 7)
     {
+        // Five native prf calls.
         runtime.append(white);
         runtime.append(clearLine);
-        runtime.append("Banking services:\rDeposit Rate: ??\rLoan Rate: ??\r");
+        runtime.append("Banking services:\r");
+        runtime.append("Deposit Rate: ??\r");
+        runtime.append("Loan Rate: ??\r");
         runtime.tell_user(user);
         return;
     }
@@ -458,10 +465,8 @@ void display_shop_items(std::uint32_t shopNumber, int user, ShopRecords &shops, 
             runtime.append(white);
             runtime.append(clearLine);
             runtime.append("The following items are for sale here:\r\r");
-            runtime.append(green);
-            runtime.append("Item                          ");
-            runtime.append(cyan);
-            runtime.append("Quantity    Price\r");
+            // One native prf: "%sItem                          %sQuantity    Price\r".
+            runtime.append(std::string(green) + "Item                          " + cyan + "Quantity    Price\r");
             runtime.append("------------------------------------------------------\r");
             wroteHeader = true;
         }
@@ -471,24 +476,19 @@ void display_shop_items(std::uint32_t shopNumber, int user, ShopRecords &shops, 
         if (gangShop && runtime.diagnosticsEnabled(user))
         {
             runtime.append(white);
-            runtime.append("GANGSHOP ");
-            runtime.append(std::to_string(slot));
-            runtime.append(" - BASE COST ");
-            runtime.append(std::to_string(baseCost));
-            runtime.append("\r");
+            // One native prf: "GANGSHOP %d - BASE COST %u\r".
+            runtime.append("GANGSHOP " + std::to_string(slot) + " - BASE COST " + std::to_string(baseCost) + "\r");
             if (baseCost == 0)
             {
                 runtime.append(brightRed);
                 runtime.append("NO COST FOUND\r");
             }
             runtime.append(white);
-            runtime.append("GANGSHOP ");
-            runtime.append(std::to_string(slot));
-            runtime.append(" - CURRENCY INDEX ");
-            runtime.append(std::to_string(currency));
-            runtime.append(" CURRENCY ");
-            runtime.append(currencyName(currency));
-            runtime.append("\r");
+            // One native prf: "GANGSHOP %d - CURRENCY INDEX %u CURRENCY %-8s\r".
+            std::ostringstream diagnostic;
+            diagnostic << "GANGSHOP " << slot << " - CURRENCY INDEX " << currency << " CURRENCY " << std::left
+                       << std::setw(8) << std::string(currencyName(currency)) << "\r";
+            runtime.append(diagnostic.str());
             if (currency == 0)
             {
                 runtime.append(brightRed);
@@ -498,7 +498,7 @@ void display_shop_items(std::uint32_t shopNumber, int user, ShopRecords &shops, 
         }
 
         std::ostringstream line;
-        line << green << std::left << std::setw(29)
+        line << rowGreen << std::left << std::setw(29)
              << std::string(item->name, std::min<std::size_t>(29, std::strlen(item->name))) << ' ' << cyan << std::left
              << std::setw(8) << static_cast<unsigned>(shop->currentStock[slot]);
         if (baseCost == 0)

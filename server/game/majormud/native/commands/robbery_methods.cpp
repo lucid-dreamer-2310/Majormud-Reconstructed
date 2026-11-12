@@ -63,12 +63,11 @@ class RobEvilPointRuntime final : public EvilPointRuntime
         RobUserRuntime &runtime_;
 };
 
+// prf(clear and bright red); prf("Your skills fail as you try to rob %s.\r", victim): the line is one prf.
 void appendFailure(const PlayerRecord &victim, RobUserRuntime &runtime)
 {
     runtime.append(clearAndBrightRed);
-    runtime.append("Your skills fail as you try to rob ");
-    runtime.append(victim.name);
-    runtime.append(".\r");
+    runtime.append("Your skills fail as you try to rob " + std::string(victim.name) + ".\r");
     runtime.tell_user(runtime.currentUser());
 }
 
@@ -108,6 +107,58 @@ std::uint8_t addRobberyEvil(int user, int targetUser, std::uint8_t mode, RobUser
 
 } // namespace
 
+bool RobUserRuntime::robTargetAllowed(const PlayerRecord &robber, const PlayerRecord &victim, int user,
+                                      int targetUser)
+{
+    return hostile_player_target_allowed(robber, victim, user, targetUser, maximumHostileLevelDifference(),
+                                         evilPointState().entries);
+}
+
+std::uint8_t RobUserRuntime::robAddEvilPoints(int user, int targetUser, std::uint8_t mode)
+{
+    return addRobberyEvil(user, targetUser, mode, *this);
+}
+
+int RobUserRuntime::robMatchCurrency(char *query)
+{
+    const auto &names = currencyNames();
+    const std::array<const char *, 6> currencyChoices{{names.plural[0].c_str(), names.plural[1].c_str(),
+                                                       names.plural[2].c_str(), names.plural[3].c_str(),
+                                                       names.plural[4].c_str(), nullptr}};
+    return match_string(query, currencyChoices.data(), false, static_cast<SpellbookSearchPrimitives &>(*this));
+}
+
+const ItemRecord *RobUserRuntime::robFindItem(int targetUser, char *query, std::int32_t *uses,
+                                              MultipleOptions &options)
+{
+    int matchedWords = 0;
+    std::uint8_t slot = 0;
+    int matchCount = 0;
+    return find_item_in_inventory(targetUser, query, uses, &matchedWords, &slot, &matchCount, 8, options, *this);
+}
+
+void RobUserRuntime::robTerminateMatches(MultipleOptions &options)
+{
+    (void)terminate_multiple_matches(1, options, *this);
+}
+
+bool RobUserRuntime::robItemHasAbility(const ItemRecord *item)
+{
+    return item_has_ability(100, 0, item, *this);
+}
+
+void RobUserRuntime::robRemoveItem(int targetUser, std::uint32_t itemNumber, std::int32_t *uses)
+{
+    (void)remove_item_from_inventory(targetUser, itemNumber, uses, nullptr, *this, *this, *this,
+                                     static_cast<ItemOwnerRuntime &>(*this));
+}
+
+bool RobUserRuntime::robAddItem(int user, std::int32_t uses, ItemRecord *item)
+{
+    return add_item_to_inventory(user, 0, uses, item, *this, *this, *this, *this,
+                                 static_cast<ItemOwnerRuntime &>(*this), *this);
+}
+
 // 0041f48d. This preserves the DLL's three thievery outcomes, its random
 // last-matching-item selection, and its unusual ability-100 filter.
 void rob_user(int targetUser, char *itemQuery, MultipleOptions &options, RobUserRuntime &runtime)
@@ -140,9 +191,7 @@ void rob_user(int targetUser, char *itemQuery, MultipleOptions &options, RobUser
     {
         return;
     }
-    if (!hostile_player_target_allowed(*robber, *victim, user, targetUser, runtime.maximumHostileLevelDifference(),
-                                       evilState.entries) &&
-        !runtime.privilegedUser(user))
+    if (!runtime.robTargetAllowed(*robber, *victim, user, targetUser) && !runtime.privilegedUser(user))
     {
         runtime.append("Such an action would result in a very unbalanced game.\r");
         runtime.tell_user(user);
@@ -157,41 +206,39 @@ void rob_user(int targetUser, char *itemQuery, MultipleOptions &options, RobUser
         return;
     }
 
+    // The original reads thievery as a signed word (movsx).
+    const auto thievery = static_cast<std::int32_t>(static_cast<std::int16_t>(robber->thievery));
     const auto roll = runtime.genrdn(1, 100);
-    if (roll > static_cast<std::int32_t>(robber->thievery) + 10)
+    if (roll > thievery + 10)
     {
-        if (addRobberyEvil(user, targetUser, 1, runtime) != 0)
+        if (runtime.robAddEvilPoints(user, targetUser, 1) != 0)
         {
             return;
         }
 
+        // Each line is one prf, printed after its colour prefix and its pronoun lookup.
         runtime.append(clearAndBrightRed);
-        runtime.append("You bump ");
-        runtime.append(victim->name);
-        runtime.append(" as you try to rob ");
-        runtime.append(object_pronoun(targetUser, runtime));
-        runtime.append(".\r");
+        const std::string objectPronoun = object_pronoun(targetUser, runtime);
+        runtime.append("You bump " + std::string(victim->name) + " as you try to rob " + objectPronoun + ".\r");
         runtime.tell_user(user);
 
         runtime.append(clearAndBrightRed);
-        runtime.append(robber->name);
-        runtime.append(" bumps you as ");
-        runtime.append(subject_pronoun(user, runtime));
-        runtime.append(" tries to rob you!\r");
+        const std::string subjectPronoun = subject_pronoun(user, runtime);
+        runtime.append(std::string(robber->name) + " bumps you as " + subjectPronoun + " tries to rob you!\r");
         runtime.prfPrompt(targetUser);
         runtime.tell_user(targetUser);
         return;
     }
-    if (roll > static_cast<std::int32_t>(robber->thievery))
+    if (roll > thievery)
     {
-        if (addRobberyEvil(user, targetUser, 2, runtime) != 0)
+        if (runtime.robAddEvilPoints(user, targetUser, 2) != 0)
         {
             return;
         }
         appendFailure(*victim, runtime);
         return;
     }
-    if (addRobberyEvil(user, targetUser, 2, runtime) != 0)
+    if (runtime.robAddEvilPoints(user, targetUser, 2) != 0)
     {
         return;
     }
@@ -204,20 +251,11 @@ void rob_user(int targetUser, char *itemQuery, MultipleOptions &options, RobUser
 
     if (itemQuery)
     {
-        const auto &names = runtime.currencyNames();
-        const std::array<const char *, 6> currencyChoices{{names.plural[0].c_str(), names.plural[1].c_str(),
-                                                           names.plural[2].c_str(), names.plural[3].c_str(),
-                                                           names.plural[4].c_str(), nullptr}};
-        currency =
-            match_string(itemQuery, currencyChoices.data(), false, static_cast<SpellbookSearchPrimitives &>(runtime));
+        currency = runtime.robMatchCurrency(itemQuery);
         if (currency == -1)
         {
-            int matchedWords = 0;
-            std::uint8_t slot = 0;
-            int matchCount = 0;
-            selectedItem = find_item_in_inventory(targetUser, itemQuery, &uses, &matchedWords, &slot, &matchCount, 8,
-                                                  options, runtime);
-            (void)terminate_multiple_matches(1, options, runtime);
+            selectedItem = runtime.robFindItem(targetUser, itemQuery, &uses, options);
+            runtime.robTerminateMatches(options);
             itemSelected = selectedItem != nullptr;
         }
         else
@@ -240,7 +278,7 @@ void rob_user(int targetUser, char *itemQuery, MultipleOptions &options, RobUser
             }
             selectedItem = runtime.get_item_data(itemNumber);
             itemSelected = true;
-            if (!item_has_ability(100, 0, selectedItem, runtime))
+            if (!runtime.robItemHasAbility(selectedItem))
             {
                 itemSelected = false;
             }
@@ -280,14 +318,12 @@ void rob_user(int targetUser, char *itemQuery, MultipleOptions &options, RobUser
             return;
         }
 
+        // prf("You stole %s %s from %s.\r", spr("%lu", amount), currency name, victim): one prf.
         runtime.append(clearAndBrightRed);
-        runtime.append("You stole ");
-        runtime.append(std::to_string(static_cast<std::uint32_t>(amount)));
-        runtime.append(" ");
-        runtime.append(proper_currency_name(amount, static_cast<std::size_t>(currency), runtime.currencyNames()));
-        runtime.append(" from ");
-        runtime.append(victim->name);
-        runtime.append(".\r");
+        runtime.append("You stole " + std::to_string(static_cast<std::uint32_t>(amount)) + " " +
+                       std::string(proper_currency_name(amount, static_cast<std::size_t>(currency),
+                                                        runtime.currencyNames())) +
+                       " from " + std::string(victim->name) + ".\r");
         runtime.tell_user(user);
         return;
     }
@@ -338,23 +374,18 @@ void rob_user(int targetUser, char *itemQuery, MultipleOptions &options, RobUser
         }
     }
 
-    (void)remove_item_from_inventory(targetUser, selectedItem->number, &uses, nullptr, runtime, runtime, runtime,
-                                     static_cast<ItemOwnerRuntime &>(runtime));
-    if (!add_item_to_inventory(user, 0, uses, const_cast<ItemRecord *>(selectedItem), runtime, runtime, runtime,
-                               runtime, static_cast<ItemOwnerRuntime &>(runtime), runtime))
+    runtime.robRemoveItem(targetUser, selectedItem->number, &uses);
+    if (!runtime.robAddItem(user, uses, const_cast<ItemRecord *>(selectedItem)))
     {
-        (void)add_item_to_inventory(targetUser, 0, uses, const_cast<ItemRecord *>(selectedItem), runtime, runtime,
-                                    runtime, runtime, static_cast<ItemOwnerRuntime &>(runtime), runtime);
+        (void)runtime.robAddItem(targetUser, uses, const_cast<ItemRecord *>(selectedItem));
         appendFailure(*victim, runtime);
         return;
     }
 
+    // prf("You successfully stole %s from %s.\r", item, victim): one prf.
     runtime.append(clearLine);
-    runtime.append("You successfully stole ");
-    runtime.append(selectedItem->name);
-    runtime.append(" from ");
-    runtime.append(victim->name);
-    runtime.append(".\r");
+    runtime.append("You successfully stole " + std::string(selectedItem->name) + " from " + std::string(victim->name) +
+                   ".\r");
     runtime.tell_user(user);
 }
 

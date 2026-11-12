@@ -85,9 +85,20 @@ bool addon_adjust_user_wealth(int user, std::uint32_t copper, AddonPlayerRuntime
 class GangShopDepositRuntime : public BufferedGameOutput
 {
     public:
-        virtual std::uint8_t runtimeState(int user) const = 0;
+        // Byte +0 of the user's 20-byte entry at 00479100; the deposit messages print only when it is set.
+        virtual std::uint8_t diagnosticMode(int user) const = 0;
         virtual void savePlayer(int user) = 0;
         virtual void showStatus(std::string_view title, std::string_view detail) = 0;
+        // Verified cache children, reached through defaults so controlled comparisons can record them.
+        // The DLL calls get_bankbook_data even without a cache; no cache finds no record here.
+        virtual BankbookRecord *getGangLeaderBankbook(BankbookCache *bankbooks, const char *account)
+        {
+            return bankbooks ? bankbooks->get_bankbook_data(account, 8) : nullptr;
+        }
+        virtual void saveAllBankbooks(BankbookCache &bankbooks)
+        {
+            bankbooks.save_all_bankbooks();
+        }
 };
 
 void deposit_gangleaders_account(ShopRecord *shop, std::uint32_t copper, BankbookCache *bankbooks,

@@ -19,6 +19,39 @@ int signedUser(std::uint32_t bits)
 }
 } // namespace
 
+bool LookCommandRuntime::lookCanSee(int user, const PlayerRecord &player, LookCommandServices &s)
+{
+    std::int32_t light;
+    std::string_view lightDescription;
+    return can_see(user, &player, &light, &lightDescription, s.players, s.rooms, s.sessions, s.abilities, *this);
+}
+
+bool LookCommandRuntime::lookInAutocombat(int user, const LookCommandServices &s)
+{
+    return is_inside_autocombat(user, s.combat);
+}
+
+std::int32_t LookCommandRuntime::lookMatchCombatTarget(int user, const char *query, std::int32_t &targetType,
+                                                       LookCommandServices &s)
+{
+    return match_combat_target(user, query, &targetType, s.combat, s.players, s.monsters, s.text);
+}
+
+std::uint8_t LookCommandRuntime::lookSpecialCommand(int user, std::uint32_t block, LookCommandServices &s)
+{
+    return perform_special_command(user, block, s.blocks, s.input, s.actions, s.specialCommandTrace);
+}
+
+int LookCommandRuntime::lookNameMatches(const char *query, const char *name, LookCommandServices &s)
+{
+    return h_ljnsame(query, name, s.text);
+}
+
+const MessageRecord *LookCommandRuntime::lookMessage(std::uint32_t number, LookCommandServices &s)
+{
+    return s.messages.get_message_data(number);
+}
+
 // 00451ea8. Returns handled/not handled. This body does not own its player;
 // callbacks can observe the temporary room change during a directional peek.
 bool cmd_look(PlayerRecord *player, LookCommandServices &s)
@@ -28,9 +61,7 @@ bool cmd_look(PlayerRecord *player, LookCommandServices &s)
         return false;
     }
     auto &r = s.runtime;
-    std::int32_t light;
-    std::string_view lightDescription;
-    if (!can_see(r.currentUser(), player, &light, &lightDescription, s.players, s.rooms, s.sessions, s.abilities, r))
+    if (!r.lookCanSee(r.currentUser(), *player, s))
     {
         return true;
     }
@@ -140,7 +171,7 @@ bool cmd_look(PlayerRecord *player, LookCommandServices &s)
         case 22:
             if (room->exitMessages[direction] != 0)
             {
-                if (const auto *message = s.messages.get_message_data(room->exitMessages[direction]))
+                if (const auto *message = r.lookMessage(room->exitMessages[direction], s))
                 {
                     r.append(std::string(message_line(*message, 1)) + '\r');
                     r.tell_user(r.currentUser());
@@ -202,13 +233,12 @@ bool cmd_look(PlayerRecord *player, LookCommandServices &s)
                                        ordinal, 0xf037);
     if ((targetType & 0x20) != 0)
     {
-        if (!is_inside_autocombat(r.currentUser(), s.combat))
+        if (!r.lookInAutocombat(r.currentUser(), s))
         {
             terminate_multiple_matches(0, s.multipleOptions, r);
             return true;
         }
-        target = static_cast<std::uint32_t>(
-            match_combat_target(r.currentUser(), r.argument(1), &targetType, s.combat, s.players, s.monsters, s.text));
+        target = static_cast<std::uint32_t>(r.lookMatchCombatTarget(r.currentUser(), r.argument(1), targetType, s));
         if (targetType == 0)
         {
             terminate_multiple_matches(0, s.multipleOptions, r);
@@ -228,14 +258,13 @@ bool cmd_look(PlayerRecord *player, LookCommandServices &s)
         }
         const auto *room = s.rooms.get_room_data(player->roomNumber, player->mapNumber);
         if (room && room->specialCommandText != 0 &&
-            perform_special_command(r.currentUser(), room->specialCommandText, s.blocks, s.input, s.actions,
-                                    s.specialCommandTrace) != 0)
+            r.lookSpecialCommand(r.currentUser(), room->specialCommandText, s) != 0)
         {
             r.prf_prompt(r.currentUser());
             r.tell_user(r.currentUser());
             return true;
         }
-        if (h_ljnsame(r.argument(1), player->name, s.text) != 0)
+        if (r.lookNameMatches(r.argument(1), player->name, s) != 0)
         {
             r.display_user_desc(r.currentUser());
         }

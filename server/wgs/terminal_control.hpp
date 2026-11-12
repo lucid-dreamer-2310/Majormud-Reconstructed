@@ -17,14 +17,6 @@ struct TerminalBuffers
         std::string pendingOutput;
         std::size_t pendingOffset = 0;
         bool previousWasCarriageReturn = false;
-        enum class EscapeState : unsigned char
-        {
-            data,
-            escape,
-            cursor
-        };
-        EscapeState escapeState = EscapeState::data;
-        std::string escapeParameters;
         std::deque<int> pendingStatuses;
 };
 
@@ -49,8 +41,6 @@ inline bool applyTerminalControl(TerminalBuffers &terminal, unsigned operation, 
         terminal.line.clear();
         terminal.lineCursor = 0;
         terminal.previousWasCarriageReturn = false;
-        terminal.escapeState = TerminalBuffers::EscapeState::data;
-        terminal.escapeParameters.clear();
         return true;
     default:
         return false;

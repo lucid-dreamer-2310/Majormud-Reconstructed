@@ -55,7 +55,8 @@ class CharacterStatEditorRuntime : public HostControlOutput
         virtual void refreshFormBackground() = 0;
         virtual void markFormFieldReadOnly(std::size_t controlOffset) = 0;
         virtual void startStatFormCallbacks() = 0; // ljnvfy and ljndun
-        virtual void showCharacterPointStatus() = 0;
+        // FUN_004034cc (display_remaining_character_points) with the points already used.
+        virtual void showCharacterPointStatus(const PlayerRecord &player, std::uint32_t pointsUsed) = 0;
         virtual void stopPolling(int user) = 0;
 };
 
@@ -72,6 +73,8 @@ class CharacterStatValidationRuntime : public BufferedGameOutput, public PlayerR
         virtual std::int32_t validateAdditionalField(int field, char *text) = 0;
         virtual bool blankLastNameAllowed() const = 0; // DLL byte 004906d0
         virtual HostDisplayCapabilities displayCapabilities() const = 0;
+        // Verified child FUN_004034cc, reached through this default virtual so a check can record it.
+        virtual void showRemainingCharacterPoints(const PlayerRecord &player, std::uint32_t pointsUsed);
 };
 
 // 00403574 / exported `ljnvfy`. Returns -3 when this callback rejects a field;

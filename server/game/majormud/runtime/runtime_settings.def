@@ -53,3 +53,4 @@ WCC_SETTING(std::uint8_t, "input", "yell_character_byte", yellCharacterByte, 34,
 
 WCC_SETTING(std::int32_t, "world", "kid_gloves", kidGloves, 0, -2147483648LL, 2147483647LL, "Nonzero restores earlier taken item IDs when a script price/takeitem action fails; native restoration discards the original charge counts.", "WCCMMUD.INI KID_GLOVES; perform_matched_action 00470209")
 WCC_SETTING(bool, "development", "bypass_play_credits", bypassPlayCredits, true, 0, 1, "Temporarily bypass host play-credit checks for local testing. Native billing routines remain available for comparison.", "User-authorized local testing policy, 2026-10-16; not an original game setting")
+WCC_SETTING(bool, "development", "bypass_activation", bypassActivation, true, 0, 1, "Temporarily treat the module activation check as passed for local testing. The native activation routines remain available for comparison.", "User-authorized local testing policy, 2026-11-08; not an original game setting")

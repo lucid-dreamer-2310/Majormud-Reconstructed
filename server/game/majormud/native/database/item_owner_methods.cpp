@@ -110,26 +110,31 @@ void display_list_of_limited_items(ItemRecords &items, RecordDatabase &database,
         }
         else
         {
-            output.append("Item ");
-            output.append(bounded(item->name, sizeof item->name));
+            // One native prf per row: "Item %s Map %d Room %d\r", "Item %s User %s\r",
+            // "Item %s Monster %d\r" or "Error\r".
+            std::string line = "Item ";
+            line += bounded(item->name, sizeof item->name);
             switch (owner.ownerType)
             {
             case ItemOwnerType::room:
-                output.append(" Map ");
-                output.append(std::to_string(static_cast<std::int32_t>(owner.mapNumber)));
-                output.append(" Room ");
-                output.append(std::to_string(static_cast<std::int32_t>(owner.roomNumber)));
-                output.append("\r");
+                line += " Map ";
+                line += std::to_string(static_cast<std::int32_t>(owner.mapNumber));
+                line += " Room ";
+                line += std::to_string(static_cast<std::int32_t>(owner.roomNumber));
+                line += "\r";
+                output.append(line);
                 break;
             case ItemOwnerType::user:
-                output.append(" User ");
-                output.append(bounded(owner.userName, sizeof owner.userName));
-                output.append("\r");
+                line += " User ";
+                line += bounded(owner.userName, sizeof owner.userName);
+                line += "\r";
+                output.append(line);
                 break;
             case ItemOwnerType::monster:
-                output.append(" Monster ");
-                output.append(std::to_string(static_cast<std::int32_t>(owner.monsterNumber)));
-                output.append("\r");
+                line += " Monster ";
+                line += std::to_string(static_cast<std::int32_t>(owner.monsterNumber));
+                line += "\r";
+                output.append(line);
                 break;
             default:
                 output.append("Error\r");

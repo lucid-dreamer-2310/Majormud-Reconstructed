@@ -2433,7 +2433,7 @@ void distribute_experience(int sourceUser, std::uint32_t amount, int targetUser,
             if (user == sourceUser || is_inside_autocombat(user, combat))
             {
                 runtime.addExperience(user, amount, true);
-                kill_autocombat(user, true, combat, runtime);
+                runtime.killAutocombat(user, true, combat);
                 runtime.displayAutocombatBroken(user, false);
             }
         }
@@ -2443,6 +2443,11 @@ void distribute_experience(int sourceUser, std::uint32_t amount, int targetUser,
             runtime.addExperience(user, amount, true);
         }
     }
+}
+
+void ExperienceDistributionRuntime::killAutocombat(int user, bool clampEnergy, AutocombatState &combat)
+{
+    kill_autocombat(user, clampEnergy, combat, *this);
 }
 
 // 0044c555: consume an empty slot too. There is no empty-queue exception.

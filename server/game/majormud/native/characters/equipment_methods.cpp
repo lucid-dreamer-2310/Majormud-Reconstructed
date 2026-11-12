@@ -411,10 +411,13 @@ void unequip_apply_item_abilities(int /*user*/, PlayerRecord *player, const Item
 // output before removal effects. Keep that difference and both item lookups.
 void update_allowed_worn_items(PlayerRecord &player, int user, PlayerRecords &players, SpellRecords &spells,
                                RaceRecords &races, ClassRecords &classes, ItemRecords &items, EquipmentUseState &state,
-                               BufferedGameOutput &output)
+                               BufferedGameOutput &output, WornItemEligibility *eligibility)
 {
     const auto canUse = [&](const ItemRecord *item)
-    { return user_can_use(&player, item, players, spells, races, classes, items, state, output); };
+    {
+        return eligibility ? eligibility->userCanUse(player, *item)
+                           : user_can_use(&player, item, players, spells, races, classes, items, state, output);
+    };
     const auto tellRemoved = [&](const ItemRecord *item)
     {
         output.append(std::string("Your ") + item->name + " has been removed.\r");
@@ -467,8 +470,11 @@ std::uint8_t wear_armour(int user, const char *query, ItemRecord *suppliedItem, 
         return 1;
     }
 
+    // The DLL prints the clear-line and the bright-red prefixes as two prf calls for the not-found and
+    // may-not-be-worn refusals, and one combined prf (the 1;31m variant) for the other refusals.
+    constexpr auto brightRed = "\x1b[[\x1b[1;31;40m| \b \b \b \b \b]";
     constexpr auto clearBrightRed = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
-                                    "\x1b[[\x1b[1;31;40m| \b \b \b \b \b]";
+                                    "\x1b[[\x1b[1;31m| \b \b \b \b]";
     constexpr auto clearYellow = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
                                  "\x1b[[\x1b[0;33m| \b \b \b \b]";
     constexpr auto clearLine = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]";
@@ -500,7 +506,8 @@ std::uint8_t wear_armour(int user, const char *query, ItemRecord *suppliedItem, 
     }
     if (!suppliedItem)
     {
-        runtime.append(clearBrightRed);
+        runtime.append(clearLine);
+        runtime.append(brightRed);
         runtime.append("You do not have any " + std::string(query) + ".\r");
         runtime.tell_user(user);
         runtime.calculateSecondaryStats(user, 2);
@@ -511,7 +518,8 @@ std::uint8_t wear_armour(int user, const char *query, ItemRecord *suppliedItem, 
     const auto itemNumber = suppliedItem->number;
     if (requirement == 0)
     {
-        runtime.append(clearBrightRed);
+        runtime.append(clearLine);
+        runtime.append(brightRed);
         runtime.append(std::string(suppliedItem->name) + " may not be worn!\r");
         runtime.tell_user(user);
         runtime.calculateSecondaryStats(user, 2);
@@ -606,7 +614,8 @@ std::uint8_t wear_armour(int user, const char *query, ItemRecord *suppliedItem, 
             runtime.tell_user(user);
             return 0;
         }
-        removeSlot(slot, *existing, false);
+        // The DLL flushes to the user after this removal too.
+        removeSlot(slot, *existing, true);
     }
 
     if (requirement == 12 && player->weaponHand != 0)
@@ -668,43 +677,35 @@ void remove_armour(int user, const char *query, bool force, PlayerRecords &playe
     constexpr auto clearLine = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]";
     if (!item)
     {
+        // Native prf boundaries: the prefix, then one formatted line.
         runtime.append(clearBrightRed);
-        runtime.append("You are not wearing ");
-        runtime.append(query);
-        runtime.append(".\r");
+        runtime.append(std::string("You are not wearing ") + query + ".\r");
     }
     else if (!force && (item_has_ability(0x52, 0, item, items) || item_has_ability(0x53, 0, item, items)))
     {
-        runtime.append("You cannot remove ");
-        runtime.append(item->name);
-        runtime.append(".\r");
+        runtime.append(std::string("You cannot remove ") + item->name + "!\r");
         runtime.tell_user(user);
         return;
     }
     else if (item->typeAt2F4 == 6)
     {
-        if (static_cast<std::uint8_t>(player->lightItemSlotAt6BA) == inventorySlot)
+        // The DLL compares the zero-extended slot byte with the sign-extended marker, so a slot of 0xff never
+        // matches the -1 marker.
+        if (static_cast<std::int32_t>(player->lightItemSlotAt6BA) == static_cast<std::int32_t>(inventorySlot))
         {
             player->lightItemSlotAt6BA = -1;
             const auto light = get_item_ability_value(0x36, 0, item, items);
             player->lightAtCC = static_cast<std::int16_t>(static_cast<std::uint16_t>(player->lightAtCC - light));
             runtime.append(clearYellow);
-            runtime.append(player->name);
-            runtime.append(" removes ");
-            runtime.append(item->name);
-            runtime.append(".\r");
+            runtime.append(std::string(player->name) + " removes " + item->name + "!\r");
             runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
             runtime.append(clearLine);
-            runtime.append("You have removed ");
-            runtime.append(item->name);
-            runtime.append(" and extinguished it.\r");
+            runtime.append(std::string("You have removed ") + item->name + " and extinguished it.\r");
         }
         else
         {
             runtime.append(clearBrightRed);
-            runtime.append("You do not have ");
-            runtime.append(query);
-            runtime.append(" lit.\r");
+            runtime.append(std::string("You do not have ") + query + " lit.\r");
         }
     }
     else if (item->number == player->weaponHand)
@@ -723,15 +724,10 @@ void remove_armour(int user, const char *query, bool force, PlayerRecords &playe
             player->wornItems[slot] = 0;
             player->wornItemUsesAt67C[slot] = 0;
             runtime.append(clearYellow);
-            runtime.append(player->name);
-            runtime.append(" removes ");
-            runtime.append(item->name);
-            runtime.append(".\r");
+            runtime.append(std::string(player->name) + " removes " + item->name + "!\r");
             runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
             runtime.append(clearLine);
-            runtime.append("You have removed ");
-            runtime.append(item->name);
-            runtime.append(".\r");
+            runtime.append(std::string("You have removed ") + item->name + ".\r");
             if (runtime.isInsideAutocombat(user))
             {
                 runtime.displayAutocombatBroken(user, true);
@@ -759,13 +755,11 @@ std::uint8_t ready_weapon(int user, const char *query, ItemRecord *suppliedItem,
     constexpr auto clearBrightRed = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
                                     "\x1b[[\x1b[1;31m| \b \b \b \b]";
     constexpr auto clearLine = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]";
+    // Each message is one native prf; the prefixes are separate prf calls.
     const auto appendRoomRemoval = [&](const ItemRecord &item)
     {
         runtime.append(clearYellow);
-        runtime.append(player->name);
-        runtime.append(" removes ");
-        runtime.append(item.name);
-        runtime.append(".\r");
+        runtime.append(std::string(player->name) + " removes " + item.name + ".\r");
         runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
     };
 
@@ -774,9 +768,8 @@ std::uint8_t ready_weapon(int user, const char *query, ItemRecord *suppliedItem,
         const auto *current = items.get_item_data(player->weaponHand);
         if (item_has_ability(0x52, 0, current, items) || item_has_ability(0x53, 0, current, items))
         {
-            runtime.append("You cannot remove ");
-            runtime.append(current->name);
-            runtime.append("!\r");
+            // The DLL passes the name through spr as a format before printing it.
+            runtime.append(std::string("You cannot remove ") + current->name + "!\r");
             runtime.tell_user(user);
             return 0;
         }
@@ -821,15 +814,12 @@ std::uint8_t ready_weapon(int user, const char *query, ItemRecord *suppliedItem,
     if (!selected)
     {
         runtime.append(clearLine);
-        runtime.append("You do not have a ");
-        runtime.append(query);
-        runtime.append(".\r");
+        runtime.append(std::string("You do not have a ") + query + ".\r");
     }
     else if (selected->typeAt2F4 != 1)
     {
         runtime.append(clearLine);
-        runtime.append(selected->name);
-        runtime.append(" is not a weapon!\r");
+        runtime.append(std::string(selected->name) + " is not a weapon!\r");
     }
     else
     {
@@ -856,9 +846,8 @@ std::uint8_t ready_weapon(int user, const char *query, ItemRecord *suppliedItem,
                         continue;
                     }
                     runtime.append(clearBrightRed);
-                    runtime.append("You may not ready a 2-handed weapon with your ");
-                    runtime.append(worn->name);
-                    runtime.append(" worn!\r");
+                    runtime.append(std::string("You may not ready a 2-handed weapon with your ") + worn->name +
+                                   " worn!\r");
                     runtime.tell_user(user);
                     return 0;
                 }
@@ -890,15 +879,10 @@ std::uint8_t ready_weapon(int user, const char *query, ItemRecord *suppliedItem,
             {
                 result = 1;
                 runtime.append(clearYellow);
-                runtime.append(player->name);
-                runtime.append(" wields ");
-                runtime.append(selected->name);
-                runtime.append("!\r");
+                runtime.append(std::string(player->name) + " wields " + selected->name + "!\r");
                 runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
                 runtime.append(clearLine);
-                runtime.append("You are now holding ");
-                runtime.append(selected->name);
-                runtime.append(".\r");
+                runtime.append(std::string("You are now holding ") + selected->name + ".\r");
                 if (selected->minimumStrengthAt3A0 > static_cast<std::int32_t>(player->effectiveStrength))
                 {
                     runtime.append("This weapon feels heavy in your hands.\r");

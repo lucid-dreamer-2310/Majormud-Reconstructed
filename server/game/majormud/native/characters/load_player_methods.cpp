@@ -130,13 +130,14 @@ void validateActiveLightImpl(PlayerRecord &player, ItemRecords &items)
     }
 }
 
-void validateGangImpl(PlayerRecord &player, int user, GangCache &gangs, BufferedGameOutput &output)
+template <typename Lookup>
+void validateGangImpl(PlayerRecord &player, int user, Lookup lookup, BufferedGameOutput &output)
 {
     if (player.gangNameAt6C8[0] == '\0')
     {
         return;
     }
-    auto *gang = gangs.get_gang_data(player.gangNameAt6C8);
+    auto *gang = lookup(player.gangNameAt6C8);
     if (!gang)
     {
         if ((player.flagsAt7D4 & 0x0100u) != 0)
@@ -145,9 +146,7 @@ void validateGangImpl(PlayerRecord &player, int user, GangCache &gangs, Buffered
             appendPartsAndTell(output, user, {brightWhite, "\rYou have been stripped of your rank as lieutenant!"});
         }
         output.append(brightWhite);
-        output.append("\rYou are no longer in the gang ");
-        output.append(player.gangNameAt6C8);
-        output.append(".\r");
+        output.append(std::string("\rYou are no longer in the gang ") + player.gangNameAt6C8 + ".\r");
         output.tell_user(user);
         player.gangNameAt6C8[0] = '\0';
         return;
@@ -163,9 +162,7 @@ void validateGangImpl(PlayerRecord &player, int user, GangCache &gangs, Buffered
     gang->members = static_cast<std::uint16_t>(gang->members - 1u);
     gang->dirty = 1;
     output.append(brightWhite);
-    output.append("\rYour gang, ");
-    output.append(gang->displayName);
-    output.append(", has been disbanded!\r");
+    output.append(std::string("\rYour gang, ") + gang->displayName + ", has been disbanded!\r");
     output.tell_user(user);
     player.gangNameAt6C8[0] = '\0';
 }
@@ -265,11 +262,11 @@ void resetInvalidStats(PlayerRecord &player, int user, LoadPlayerServices servic
         player.activeSpellRounds[slot] = 0;
         if (spell)
         {
-            perform_spell_termination_player_upkeep(user, &player, spell, defaultValue, true, runtime);
+            runtime.loadTerminateSpell(user, &player, spell, defaultValue);
         }
     }
 
-    roll_stats(user, runtime, runtime, runtime, runtime, runtime, services.dynamicStats, services.textBlocks, runtime);
+    runtime.loadRollStats(user, services);
     std::int16_t spendableHighWater = 0;
     std::int16_t totalHighWater = 0;
     for (int level = 2; level <= player.level; ++level)
@@ -379,13 +376,13 @@ void clearCarriedCurrency(PlayerRecord &player)
 void applyPreTenWealthTax(PlayerRecord &player, BankbookCache &bankbooks, LoadPlayerRuntime &runtime)
 {
     const int currentUser = runtime.currentUser();
-    auto total = get_users_bankbook_balance(currentUser, runtime, bankbooks);
+    auto total = runtime.loadBankbookBalance(currentUser, bankbooks);
     bool taxed = false;
     if (total > 10000000u)
     {
         taxed = true;
         clearCarriedCurrency(player);
-        remove_users_bankbooks(currentUser, runtime, bankbooks);
+        runtime.loadRemoveBankbooks(currentUser, bankbooks);
     }
     else
     {
@@ -393,7 +390,7 @@ void applyPreTenWealthTax(PlayerRecord &player, BankbookCache &bankbooks, LoadPl
         {
             taxed = true;
             clearCarriedCurrency(player);
-            remove_users_bankbooks(currentUser, runtime, bankbooks);
+            runtime.loadRemoveBankbooks(currentUser, bankbooks);
         }
         const auto addIfUnsignedIncrease = [&](std::uint32_t contribution)
         {
@@ -483,7 +480,7 @@ void validate_load_player_active_light(PlayerRecord &player, ItemRecords &items)
 
 void validate_load_player_gang(PlayerRecord &player, int user, GangCache &gangs, BufferedGameOutput &output)
 {
-    validateGangImpl(player, user, gangs, output);
+    validateGangImpl(player, user, [&](const char *name) { return gangs.get_gang_data(name); }, output);
 }
 
 void run_load_player_pre_stat_migration(PlayerRecord &player, int user, ClassRecords &classes, RaceRecords &races,
@@ -530,7 +527,8 @@ void run_load_player_pre_stat_migration(PlayerRecord &player, int user, ClassRec
 std::int16_t load_player(int user, LoadPlayerServices services, LoadPlayerRuntime &runtime, LoadPlayerSettings settings)
 {
     auto *player = runtime.get_player(user);
-    if (!player || !runtime.hasAccountRecord(user))
+    const bool account = runtime.hasAccountRecord(user); // uacoff runs before either test
+    if (!player || !account)
     {
         return 0;
     }
@@ -547,7 +545,37 @@ std::int16_t load_player(int user, LoadPlayerServices services, LoadPlayerRuntim
         return 0;
     }
 
-    run_load_player_pre_stat_migration(*player, user, runtime, runtime, runtime, services.gangs, runtime, settings);
+    if (!valid_race_number(player->raceId))
+    {
+        player->raceId = 10;
+    }
+    if (!valid_class_number(player->classId))
+    {
+        player->classId = 14;
+    }
+    removePrematureLegacyAbilities(*player);
+    if ((player->flagsAt7D4 & 0x2000u) == 0)
+    {
+        restructure_experience(player);
+    }
+    runtime.loadReduceLevel(*player);
+    clear_load_player_transient_party_state(*player);
+    process_load_player_deferred_notifications(*player, user, runtime);
+    if (player->maximumPagesAt6FE == 0)
+    {
+        player->maximumPagesAt6FE = settings.defaultMessageLimit;
+    }
+    if (player->messageLimit2At702 == 0)
+    {
+        player->messageLimit2At702 = settings.defaultMessageLimit;
+    }
+    if (player->messageLimit4At703 == 0)
+    {
+        player->messageLimit4At703 = settings.defaultMessageLimit;
+    }
+    validate_load_player_active_light(*player, runtime);
+    validateGangImpl(*player, user, [&](const char *name) { return runtime.loadGangData(services.gangs, name); },
+                     runtime);
 
     repairVersionZeroStats(*player);
     const auto *race = runtime.get_race_data(player->raceId);
@@ -591,8 +619,8 @@ std::int16_t load_player(int user, LoadPlayerServices services, LoadPlayerRuntim
         std::memcpy(&player->healthAtB0, &player->maximumHitPoints, sizeof player->healthAtB0);
     }
 
-    calculate_secondary_stats(user, 2, runtime, runtime, runtime, runtime, runtime, services.dynamicStats);
-    update_weight_carried(*player, user, runtime, runtime, runtime, services.database);
+    runtime.loadSecondaryStats(user, services);
+    runtime.loadUpdateWeight(*player, user, services);
 
     if (migratePreSixEvilScore(*player))
     {
@@ -624,7 +652,7 @@ std::int16_t load_player(int user, LoadPlayerServices services, LoadPlayerRuntim
                             "You will have to complete a quest to regain your Saint status.\r"});
     }
 
-    normalize_loaded_player_abilities(player, runtime, runtime, runtime);
+    runtime.loadConvertAbilities(player);
     if (player->recordVersionAt720 < 15)
     {
         player->messageLimit2At702 = 100;
@@ -665,16 +693,14 @@ std::int16_t load_player(int user, LoadPlayerServices services, LoadPlayerRuntim
         player->maximumKeysAt330 = 50;
     }
 
-    update_allowed_worn_items(*player, runtime.currentUser(), runtime, runtime, runtime, runtime, runtime,
-                              services.equipmentState, runtime);
+    runtime.loadUpdateWornItems(*player, runtime.currentUser(), services);
     if (!runtime.addonIsAvailable(player->mapNumber))
     {
         player->roomNumber = settings.normalStartRoom;
         player->mapNumber = 1;
     }
 
-    const auto title =
-        get_class_title(player->classId, player->level, player->sex, runtime, services.textBlocks, runtime);
+    const auto title = runtime.loadClassTitle(player->classId, player->level, player->sex, services);
     // TODO: fix (native behavior): strcpy can overflow the 20-byte title field
     // when a class title text block supplies a longer string.
     std::strcpy(player->title, title.c_str());
@@ -686,7 +712,7 @@ std::int16_t load_player(int user, LoadPlayerServices services, LoadPlayerRuntim
     }
     if (player->statlineModeAt5F5 > 2)
     {
-        load_saved_permanent_alias(player->bbsName, services.genericRecords, runtime);
+        runtime.loadPermanentStatline(*player, services);
     }
 
     if (player->raceId != 13)
@@ -707,6 +733,68 @@ std::int16_t load_player(int user, LoadPlayerServices services, LoadPlayerRuntim
         appendPartsAndTell(runtime, runtime.currentUser(), {"You feel your life-force ebbing.\r"});
     }
     return lockResult;
+}
+
+void LoadPlayerRuntime::loadReduceLevel(PlayerRecord &player)
+{
+    lower_level_to_match_experience(player, *this, *this);
+}
+
+GangRecord *LoadPlayerRuntime::loadGangData(GangCache &gangs, const char *name)
+{
+    return gangs.get_gang_data(name);
+}
+
+void LoadPlayerRuntime::loadTerminateSpell(int user, PlayerRecord *player, const SpellRecord *spell,
+                                           std::int32_t defaultValue)
+{
+    perform_spell_termination_player_upkeep(user, player, spell, defaultValue, true, *this);
+}
+
+void LoadPlayerRuntime::loadRollStats(int user, LoadPlayerServices &services)
+{
+    roll_stats(user, *this, *this, *this, *this, *this, services.dynamicStats, services.textBlocks, *this);
+}
+
+void LoadPlayerRuntime::loadSecondaryStats(int user, LoadPlayerServices &services)
+{
+    calculate_secondary_stats(user, 2, *this, *this, *this, *this, *this, services.dynamicStats);
+}
+
+void LoadPlayerRuntime::loadUpdateWeight(PlayerRecord &player, int user, LoadPlayerServices &services)
+{
+    update_weight_carried(player, user, *this, *this, *this, services.database);
+}
+
+std::uint32_t LoadPlayerRuntime::loadBankbookBalance(int user, BankbookCache &bankbooks)
+{
+    return get_users_bankbook_balance(user, *this, bankbooks);
+}
+
+void LoadPlayerRuntime::loadRemoveBankbooks(int user, BankbookCache &bankbooks)
+{
+    remove_users_bankbooks(user, *this, bankbooks);
+}
+
+void LoadPlayerRuntime::loadConvertAbilities(PlayerRecord *player)
+{
+    normalize_loaded_player_abilities(player, *this, *this, *this);
+}
+
+void LoadPlayerRuntime::loadUpdateWornItems(PlayerRecord &player, int user, LoadPlayerServices &services)
+{
+    update_allowed_worn_items(player, user, *this, *this, *this, *this, *this, services.equipmentState, *this);
+}
+
+std::string LoadPlayerRuntime::loadClassTitle(std::uint32_t classId, std::int32_t level, std::uint8_t sex,
+                                              LoadPlayerServices &services)
+{
+    return get_class_title(classId, level, sex, *this, services.textBlocks, *this);
+}
+
+void LoadPlayerRuntime::loadPermanentStatline(PlayerRecord &player, LoadPlayerServices &services)
+{
+    load_saved_permanent_alias(player.bbsName, services.genericRecords, *this);
 }
 
 } // namespace wccmmud

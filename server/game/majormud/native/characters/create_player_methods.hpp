@@ -40,6 +40,16 @@ class CreatePlayerRuntime : public PlayerRecords, public PermanentInfoRuntime
         // must remain valid for the duration of create_player.
         virtual const char *accountName(int user) = 0;
         virtual PlayerCreationScratch &creationScratch(int user) = 0;
+
+        // Verified children reached through this runtime by default; the original-DLL runner records them.
+        virtual std::int16_t savedEvilPoints(const char *account, GenericRecordStore &genericRecords)
+        {
+            return get_saved_evil_points(account, genericRecords);
+        }
+        virtual void updateWithPermanentInfo(PlayerRecord &player, GenericRecordStore &genericRecords)
+        {
+            update_user_with_permanent_info(&player, genericRecords, *this);
+        }
 };
 
 // 0x00416234, exported as _create_player.

@@ -10,6 +10,17 @@ class RoomItemCleanupRuntime : public RoomRecords
 {
     public:
         virtual ItemRecord *getItemForUpdate(std::uint32_t number) = 0;
+        // Verified children, separable so a check can record them; the defaults call the production methods.
+        virtual bool removeLogicalFromRoom(ItemRecord *item, std::uint32_t map, std::uint32_t room,
+                                           RecordDatabase &owners, ItemOwnerRuntime &ownerRuntime)
+        {
+            return remove_logical_from_room(item, map, room, owners, ownerRuntime);
+        }
+        virtual bool disposeOfItemInRoom(std::uint32_t room, std::uint32_t map, std::uint32_t item,
+                                         std::int32_t uses, ItemDisposalState &disposal, RoomItemPlacement &placement)
+        {
+            return dispose_of_item_in_room(room, map, item, uses, disposal, *this, placement);
+        }
 };
 
 // Recovered name for FUN_0046c241. Passing itemNumber zero clears both the
