@@ -1,7 +1,7 @@
-# Content editor
+# Nightmare Redux
 
-The Windows content editor is **Nightmare Redux v1.8.4**, the long-standing MajorMUD database
-editor, running on this project's converted SQLite game tables instead of Btrieve DAT files.
+**Nightmare Redux v1.8.4** by syntax53, the long-standing MajorMUD database editor, is packaged
+here to run on this project's converted SQLite game tables instead of Btrieve DAT files.
 
 ## Special thanks
 
@@ -25,7 +25,7 @@ are the upstream v1.8.4 files byte for byte. The changes are all in what surroun
 | Pervasive's `WBTRV32.DLL`, `W32MKDE.EXE`, `W32MKRC.DLL` and `W32MKSET.DLL` removed | The Btrieve engine is no longer needed. |
 | 32-bit `wbtrv32.dll` built from MBBSEmu's open-source driver added | Same `BTRCALL` interface; reads and writes the `.db` tables. Nightmare Redux loads it from its own folder. |
 | Converted V1.11p tables bundled under `dats\v1.11p` | Ready-to-edit data, identical to the server release. |
-| `Setup-ContentEditor.ps1` added | Gets Microsoft's VB6 controls, registers controls, prepares the data folder and `settings.ini` (below). |
+| `Setup-NightmareRedux.ps1` added | Gets Microsoft's VB6 controls, registers controls, prepares the data folder and `settings.ini` (below). |
 | Empty `.dat` placeholder beside each `.db`, dated 2000-01-01 | Nightmare Redux refuses to start unless `w??race2.dat` and `w??clas2.dat` exist. The driver discards a `.db` whose `.dat` is newer, so the placeholders must stay older than the tables. |
 | `settings.ini` written for V1.11p, call letters `cc`, data folder `dats\v1.11p` | Skips the first-run prompts. |
 | Microsoft VB6 controls (`mscomctl.ocx`, `TabCtl32.ocx`, `ComDlg32.ocx`, `msstdfmt.dll`) downloaded at setup | Not redistributed: setup fetches Microsoft's signed VB6 SP6 Cumulative Update from microsoft.com, checks its hash and signature, and extracts the four files without installing anything. |
@@ -33,12 +33,12 @@ are the upstream v1.8.4 files byte for byte. The changes are all in what surroun
 
 ## Setup
 
-1. Extract the `majormud-content-editor-windows-x86` archive to a permanent folder (controls are
+1. Extract the `majormud-nightmare-redux-windows-x86` archive to a permanent folder (controls are
    registered from there).
-2. Unblock and run `Setup-ContentEditor.ps1`. It asks for administrator rights once, for `regsvr32`.
+2. Unblock and run `Setup-NightmareRedux.ps1`. It asks for administrator rights once, for `regsvr32`.
 3. Run `nightmare_redux.exe`.
 
-To edit another converted table set, run `Setup-ContentEditor.ps1 -DataDirectory <folder>` after
+To edit another converted table set, run `Setup-NightmareRedux.ps1 -DataDirectory <folder>` after
 deleting `settings.ini`. Never put a real Btrieve `.dat` next to a converted `.db`: the driver may
 replace the table from it.
 
@@ -55,6 +55,6 @@ export were not exercised.
 Needs Git and Visual Studio 2022 with the C++ workload. From the repository root:
 
 ```powershell
-.\editor\build.ps1 -OutputDirectory build\editor
-python server/build/package_release.py windows-editor --tag v0.1.0 --bin-dir build/editor --output-dir build/dist
+.\nightmare-redux\build.ps1 -OutputDirectory build\nightmare-redux
+python server/build/package_release.py windows-nightmare-redux --tag v0.1.0 --bin-dir build/nightmare-redux --output-dir build/dist
 ```

@@ -37,8 +37,15 @@ background character pass. Set it to `false` only for native billing comparison;
 the reconstructed routines are preserved and a required unbound WG ledger/key
 service still reports an explicit dependency gap.
 
-The reconstructed x64 host has no activation gate. For the rebuilt x86 WG host
-with the original DLL, use the existing
+`development.bypass_activation=true` is the current default, decided 2026-11-08
+by the project owner. The reconstructed `init__wccmmud` path then skips the native
+activation check (`apply_activation_code`, `0044f098`) and continues with the
+stock user limit and no demo mode. The native routines are preserved and their
+original-comparison checks still run against them. Set it to `false` to exercise
+the recovered activation path.
+
+The reconstructed x64 host itself has no activation gate. For the rebuilt x86 WG
+host with the original DLL, use the existing
 [`-DevelopmentBypassActivation` build mode](../../reconstruction/tools/wgserver_modern_build/README.md#full-original-dll-development-stage).
 This is an explicit development policy, not evidence of original billing or
 activation behavior.
@@ -86,6 +93,7 @@ activation behavior.
 | training.override_level_limit | false | true/false | Explicit local privilege input for haskey(00482db0), string option 0x0d; false is a host default |
 | training.lives_per_level | 5 | -32768..32767 | Original initializer writes DWORD 5 at 00482cd8; TRAIN consumes its low WORD and retains life-count truncation |
 | training.extra_experience_levels | 10 | 0..16 | Original `XTRALVL` numeric option 0x25; target package value 10. Production monster-combat XP awards use level plus this offset as the native gain ceiling. |
+| character.show_main_menu | false | true/false | Host policy: after login, show the native MajorMUD main menu (`prf_menu`, `[MAJORMUD]:` prompt) as WGS did when a user selected the module. `E` or `P` enters the realm through the host login path, because native `enterGame` still needs unreconstructed WGS full-screen services; the other options run natively. Quitting the realm returns to `[MAJORMUD]:`, and `X` there leaves the module. See [host branding](branding/README.md). |
 | character.blank_lastname_allowed | 0 | 0..255 | Native `BLANK_LASTNAME_ALLOWED` byte at 004906d0; nonzero permits a blank family name on creation and training |
 | input.profanity_filter | false | true/false | WG yes/no option 0x34; target PROFCHEK default NO. Uses supplied Worldgroup predicate at native communication call sites. |
 | input.talk_character_byte | 46 | 0..255 | Original `TALKCHAR` character option 0x21; target package value `.` (CP437 byte 46). Used by slow-speech parsing, `SET TALK`/`SET SPEECH` guidance and AutoPlay speech. |

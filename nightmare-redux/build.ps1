@@ -1,10 +1,10 @@
-# Stages the Windows content editor: Nightmare Redux from its upstream repository, the 32-bit SQLite
+# Stages Nightmare Redux for release: the editor from its upstream repository, the 32-bit SQLite
 # WBTRV32 driver built from source, and the setup script. Package the staged folder with
-#   python server/build/package_release.py windows-editor --tag vX.Y.Z --bin-dir <OutputDirectory>
+#   python server/build/package_release.py windows-nightmare-redux --tag vX.Y.Z --bin-dir <OutputDirectory>
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = 'build\editor',
-    [string]$WorkDirectory = 'build\editor-work',
+    [string]$OutputDirectory = 'build\nightmare-redux',
+    [string]$WorkDirectory = 'build\nightmare-redux-work',
     [string]$MSBuild = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -60,5 +60,5 @@ foreach ($name in $NmrFiles) { Copy-Item (Join-Path $nmr $name) $OutputDirectory
 Copy-Item (Join-Path $nmr 'README.md') (Join-Path $OutputDirectory 'NMR-CHANGELOG.md')
 Copy-Item (Join-Path $driver 'bin\wbtrv32\Win32\Release\wbtrv32.dll') $OutputDirectory
 Copy-Item (Join-Path $driver 'LICENSE') (Join-Path $OutputDirectory 'wbtrv32-LICENSE.txt')
-Copy-Item (Join-Path $PSScriptRoot 'Setup-ContentEditor.ps1') $OutputDirectory
-Write-Host "Staged content editor in $OutputDirectory"
+Copy-Item (Join-Path $PSScriptRoot 'Setup-NightmareRedux.ps1') $OutputDirectory
+Write-Host "Staged Nightmare Redux in $OutputDirectory"

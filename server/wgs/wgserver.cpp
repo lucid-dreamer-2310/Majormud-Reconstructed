@@ -33,11 +33,13 @@ int closesocket(SOCKET socket)
 #include "wccmmud_api.h"
 #include "terminal_control.hpp"
 #include "mail_capture.hpp"
+#include "host_menu.hpp"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <charconv>
 #include <cstdint>
 #include <filesystem>
@@ -87,6 +89,11 @@ struct Options
         std::string serverNumber = "STANDALONE";
         std::string mailCopy;
         bool hasMailCopy = false;
+        // Host branding: a splash screen sent on connect and a menu tree that stands before the game.
+        std::filesystem::path splash;
+        std::filesystem::path menu;
+        // gameplay.ini for the module (sets WCCMMUD_WORLD_SETTINGS).
+        std::filesystem::path settings;
 };
 
 struct Api
@@ -191,8 +198,13 @@ struct Client : wccmmud::host::TerminalBuffers
         };
 
         SOCKET socket = INVALID_SOCKET;
+        // Zero while the caller is in the host menu; the game module session otherwise.
         std::uint32_t sessionId = 0;
         TelnetState telnetState = TelnetState::data;
+        // Host-menu position (top menu first) and lines entered there, handled by the main loop.
+        std::vector<const wccmmud::host::MenuNode *> menuStack;
+        std::vector<std::string> menuLines;
+        bool closeAfterFlush = false;
 };
 
 // The callback changes queues only; status dispatch must wait for the native
@@ -326,6 +338,18 @@ Options parseOptions(int argc, char **argv)
         {
             options.combatTickMilliseconds = static_cast<std::uint32_t>(std::stoul(next("--combat-tick-ms")));
         }
+        else if (argument == "--splash")
+        {
+            options.splash = next("--splash");
+        }
+        else if (argument == "--menu")
+        {
+            options.menu = next("--menu");
+        }
+        else if (argument == "--settings")
+        {
+            options.settings = next("--settings");
+        }
         else if (argument == "--once")
         {
             options.once = true;
@@ -340,7 +364,9 @@ Options parseOptions(int argc, char **argv)
                          "         [--bind 127.0.0.1] [--port 2323] [--once]\n"
                          "         [--test-commands] (loopback only)\n"
                          "         [--mail-dir <local capture directory>] [--server-id STANDALONE]\n"
-                         "         [--mail-copy <recipient>] (captured locally, no external mail)\n";
+                         "         [--mail-copy <recipient>] (captured locally, no external mail)\n"
+                         "         [--settings <gameplay.ini>]\n"
+                         "         [--splash <screen.ans>] [--menu <menu.json>] (host branding)\n";
             std::exit(0);
         }
         else
@@ -365,6 +391,10 @@ Options parseOptions(int argc, char **argv)
     options.mailDirectory = std::filesystem::absolute(options.mailDirectory);
     options.dll = std::filesystem::absolute(options.dll);
     options.datDirectory = std::filesystem::absolute(options.datDirectory);
+    if (!options.settings.empty())
+    {
+        options.settings = std::filesystem::absolute(options.settings);
+    }
     return options;
 }
 
@@ -457,7 +487,14 @@ bool flushOutput(Client &client)
 
 void submitCurrentLine(Api &api, Client &client)
 {
-    api.submitLine(client.sessionId, client.line.c_str());
+    if (client.sessionId == 0)
+    {
+        client.menuLines.push_back(client.line);
+    }
+    else
+    {
+        api.submitLine(client.sessionId, client.line.c_str());
+    }
     client.line.clear();
     client.lineCursor = 0;
 }
@@ -630,8 +667,115 @@ void consumeInput(Api &api, Client &client, const char *bytes, int count)
     submitRaw();
 }
 
+// Escapes IAC bytes in host-generated text for the Telnet stream.
+std::string telnetText(const std::string &text)
+{
+    std::string result;
+    result.reserve(text.size());
+    for (const char c : text)
+    {
+        result.push_back(c);
+        if (static_cast<std::uint8_t>(c) == 255)
+        {
+            result.push_back(c);
+        }
+    }
+    return result;
+}
+
+void showMenu(Client &client)
+{
+    client.pendingOutput += telnetText(wccmmud::host::renderMenu(*client.menuStack.back()));
+}
+
+// Runs the lines a caller entered in the host menu. Choosing the game connects a module session; any later lines
+// in the same batch go to the game.
+void handleMenuLines(Api &api, Client &client, std::uint32_t &nextSessionId)
+{
+    using wccmmud::host::MenuItem;
+    const auto lines = std::move(client.menuLines);
+    client.menuLines.clear();
+    for (const auto &line : lines)
+    {
+        if (client.sessionId != 0)
+        {
+            api.submitLine(client.sessionId, line.c_str());
+            continue;
+        }
+        if (client.closeAfterFlush)
+        {
+            return;
+        }
+        const auto *item = wccmmud::host::findMenuItem(*client.menuStack.back(), line);
+        if (!item)
+        {
+            showMenu(client);
+            continue;
+        }
+        if (!item->message.empty())
+        {
+            client.pendingOutput += telnetText(item->message + "\r\n");
+        }
+        switch (item->action)
+        {
+        case MenuItem::Action::majormud:
+        {
+            const auto sessionId = nextSessionId++;
+            if (!api.connect(sessionId))
+            {
+                client.pendingOutput += "\r\nThe game is not available right now.\r\n";
+                showMenu(client);
+                break;
+            }
+            client.sessionId = sessionId;
+            client.line.clear();
+            client.lineCursor = 0;
+            std::cout << "session " << sessionId << " entered the game\n";
+            break;
+        }
+        case MenuItem::Action::exit:
+            client.closeAfterFlush = true;
+            return;
+        case MenuItem::Action::submenu:
+            client.menuStack.push_back(item->submenu.get());
+            showMenu(client);
+            break;
+        case MenuItem::Action::back:
+            if (client.menuStack.size() > 1)
+            {
+                client.menuStack.pop_back();
+            }
+            showMenu(client);
+            break;
+        }
+    }
+}
+
+void selectSettingsFile(const std::filesystem::path &settings)
+{
+    if (settings.empty())
+    {
+        return;
+    }
+    if (!std::filesystem::is_regular_file(settings))
+    {
+        throw std::runtime_error("settings file not found: " + settings.u8string());
+    }
+#ifdef _WIN32
+    if (_wputenv_s(L"WCCMMUD_WORLD_SETTINGS", settings.wstring().c_str()) != 0)
+#else
+    if (setenv("WCCMMUD_WORLD_SETTINGS", settings.c_str(), 1) != 0)
+#endif
+    {
+        throw std::runtime_error("could not select the settings file");
+    }
+}
+
 int run(const Options &options)
 {
+    selectSettingsFile(options.settings);
+    const std::string splash = options.splash.empty() ? std::string() : wccmmud::host::loadScreenFile(options.splash);
+    const auto menu = options.menu.empty() ? nullptr : wccmmud::host::loadMenuFile(options.menu);
     Api api;
     api.load(options.dll);
     if (api.abiVersion() != WCCMMUD_ABI_VERSION)
@@ -763,11 +907,15 @@ int run(const Options &options)
                         continue;
                     }
                     setNonBlocking(accepted);
-                    const auto sessionId = nextSessionId++;
-                    if (!api.connect(sessionId))
+                    std::uint32_t sessionId = 0;
+                    if (!menu)
                     {
-                        closesocket(accepted);
-                        continue;
+                        sessionId = nextSessionId++;
+                        if (!api.connect(sessionId))
+                        {
+                            closesocket(accepted);
+                            continue;
+                        }
                     }
                     Client client{};
                     client.socket = accepted;
@@ -778,9 +926,22 @@ int run(const Options &options)
                     const char negotiation[] = {static_cast<char>(255), static_cast<char>(251), 3,
                                                 static_cast<char>(255), static_cast<char>(251), 1};
                     client.pendingOutput.assign(negotiation, sizeof negotiation);
+                    client.pendingOutput += telnetText(splash);
+                    if (menu)
+                    {
+                        client.menuStack.push_back(menu.get());
+                        showMenu(client);
+                    }
                     clients.emplace(accepted, std::move(client));
                     hadClient = true;
-                    std::cout << "session " << sessionId << " connected\n";
+                    if (sessionId != 0)
+                    {
+                        std::cout << "session " << sessionId << " connected\n";
+                    }
+                    else
+                    {
+                        std::cout << "caller connected to the host menu\n";
+                    }
                 }
             }
 
@@ -809,6 +970,10 @@ int run(const Options &options)
 
             for (auto &[socketHandle, client] : clients)
             {
+                if (!client.menuLines.empty())
+                {
+                    handleMenuLines(api, client, nextSessionId);
+                }
                 dispatchTerminalStatuses(api, client);
             }
 
@@ -823,13 +988,30 @@ int run(const Options &options)
 
             for (auto &[socketHandle, client] : clients)
             {
-                if (!drainOutput(api, client) || !flushOutput(client))
+                if ((client.sessionId != 0 && !drainOutput(api, client)) || !flushOutput(client))
                 {
                     closed.push_back(socketHandle);
                 }
-                else if (api.sessionState(client.sessionId) == 2 && client.pendingOutput.empty())
+                else if (client.closeAfterFlush && client.pendingOutput.empty())
                 {
                     closed.push_back(socketHandle);
+                }
+                else if (client.sessionId != 0 && api.sessionState(client.sessionId) == 2 &&
+                         client.pendingOutput.empty())
+                {
+                    if (client.menuStack.empty())
+                    {
+                        closed.push_back(socketHandle);
+                        continue;
+                    }
+                    // Leaving the game returns the caller to the host menu.
+                    api.disconnect(client.sessionId);
+                    std::cout << "session " << client.sessionId << " left the game\n";
+                    client.sessionId = 0;
+                    client.line.clear();
+                    client.lineCursor = 0;
+                    client.pendingStatuses.clear();
+                    showMenu(client);
                 }
             }
             std::sort(closed.begin(), closed.end());
@@ -841,8 +1023,15 @@ int run(const Options &options)
                 {
                     continue;
                 }
-                api.disconnect(found->second.sessionId);
-                std::cout << "session " << found->second.sessionId << " disconnected\n";
+                if (found->second.sessionId != 0)
+                {
+                    api.disconnect(found->second.sessionId);
+                    std::cout << "session " << found->second.sessionId << " disconnected\n";
+                }
+                else
+                {
+                    std::cout << "caller left the host menu\n";
+                }
                 closesocket(socketHandle);
                 clients.erase(found);
             }
@@ -854,7 +1043,10 @@ int run(const Options &options)
 
         for (auto &[socketHandle, client] : clients)
         {
-            api.disconnect(client.sessionId);
+            if (client.sessionId != 0)
+            {
+                api.disconnect(client.sessionId);
+            }
             closesocket(socketHandle);
         }
         closesocket(listener);
