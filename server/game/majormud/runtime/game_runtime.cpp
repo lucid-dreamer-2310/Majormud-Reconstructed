@@ -7,7 +7,7 @@
 
 #include "character_methods.hpp"
 #include "character_stat_editor.hpp"
-#include "character_stat_screen.hpp"
+#include "stat_editor_form.hpp"
 #include "character_stat_validation.hpp"
 #include "economy_methods.hpp"
 #include "inventory_runtime.hpp"
@@ -130,119 +130,6 @@ template <std::size_t Size> void copyPlayerName(char (&field)[Size], std::string
 
 constexpr std::string_view kReset = "\x1b[0m";
 constexpr std::string_view kHeading = "\x1b[1;36m";
-// Editor order matches edit_character_stats and finish_character_stat_editor.
-// CharacterProfile and RaceDefinition use the DAT record's attribute order.
-constexpr std::array<std::size_t, 6> kEditorStatIndices{{2, 0, 1, 4, 3, 5}};
-constexpr std::array<std::string_view, 6> kEditorStatLabels{{
-    "Strength",
-    "Intellect",
-    "Willpower",
-    "Agility",
-    "Health",
-    "Charm",
-}};
-constexpr std::array<std::string_view, 6> kEditorStatCommands{{
-    "strength",
-    "intellect",
-    "willpower",
-    "agility",
-    "health",
-    "charm",
-}};
-constexpr std::array<int, 12> kEditorFields{{
-    0,
-    1,
-    4,
-    5,
-    6,
-    7,
-    8,
-    9,
-    10,
-    11,
-    12,
-    13,
-}};
-constexpr std::array<std::string_view, 3> kEditorExitChoices{{"SAVE", "EDIT", "QUIT"}};
-
-int nextEditorField(int current, int direction)
-{
-    const auto found = std::find(kEditorFields.begin(), kEditorFields.end(), current);
-    const auto index = found == kEditorFields.end() ? 0 : static_cast<int>(found - kEditorFields.begin());
-    return kEditorFields[(index + direction + static_cast<int>(kEditorFields.size())) %
-                         static_cast<int>(kEditorFields.size())];
-}
-// Choices and order come from the DLL's characterEditorDefinition at module
-// initialization. Keep the original "Chesnut" spelling for its eye choice.
-constexpr std::array<std::string_view, 6> kHairLengthChoices{{
-    "None",
-    "Short",
-    "Shoulder-Length",
-    "Long",
-    "Waist-length",
-    "Ankle-Length",
-}};
-constexpr std::array<std::string_view, 10> kHairColorChoices{{
-    "Black",
-    "White",
-    "Silver",
-    "Red",
-    "Brown",
-    "Dark-Brown",
-    "Blonde",
-    "Green",
-    "Blue",
-    "Grey",
-}};
-constexpr std::array<std::string_view, 17> kEyeColorChoices{{
-    "Black",
-    "Crimson",
-    "Yellow",
-    "Pale-Blue",
-    "Sea-Blue",
-    "Dark-Blue",
-    "Grey-Blue",
-    "Slate-Grey",
-    "Bright-Green",
-    "Forest-Green",
-    "Pale-Green",
-    "Chesnut-Brown",
-    "Dark-Brown",
-    "Hazel",
-    "Violet",
-    "Lavender",
-    "Golden",
-}};
-
-std::int32_t editorStatIndex(std::string_view command)
-{
-    if (command == "str" || command == "strength")
-    {
-        return 0;
-    }
-    if (command == "int" || command == "intellect")
-    {
-        return 1;
-    }
-    if (command == "wil" || command == "wis" || command == "wisdom" || command == "willpower")
-    {
-        return 2;
-    }
-    if (command == "agi" || command == "agility")
-    {
-        return 3;
-    }
-    if (command == "hea" || command == "health")
-    {
-        return 4;
-    }
-    if (command == "cha" || command == "charm")
-    {
-        return 5;
-    }
-    return -1;
-}
-
 std::uint32_t characterPointsUsed(const RaceDefinition &race, const std::array<std::int16_t, 6> &stats)
 {
     std::uint32_t total = 0;
@@ -1190,6 +1077,11 @@ bool GameRuntime::submitBytes(std::uint32_t sessionId, const std::uint8_t *bytes
         return false;
     }
     auto &session = found->second;
+    if (session.state == LoginState::statEditor)
+    {
+        feedStatEditor(session, std::string_view(reinterpret_cast<const char *>(bytes), length));
+        return true;
+    }
     if (session.inputTrigger != 20)
     {
         return false;
@@ -1485,7 +1377,8 @@ int GameRuntime::inputMode(std::uint32_t sessionId) const
     }
     if (found->second.state == LoginState::statEditor)
     {
-        return 2;
+        // The form editor reads every byte itself (fsdchi), as WGSERVER's FSD does.
+        return 4;
     }
     if (found->second.state == LoginState::playing && !found->second.commandState.echo)
     {
@@ -1541,6 +1434,8 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
                 throw NativeDependencyError("Saved player record could not be loaded");
             }
             session.character->native.delay = 0;
+            // The saved player carries the account sex create_player copied.
+            session.commandState.accountSex = session.character->native.sex;
             applyNative(session);
             beginGamePolling(session);
             // 00406ef4 establishes active local state even after a menu/cancel.
@@ -1603,9 +1498,25 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
             session.state = LoginState::account;
             return;
         }
+        // Worldgroup records the caller's sex at account signup, and create_player
+        // (character_methods.cpp) copies that account value into the new player.
+        session.output += "Are you male, or female (M/F)? ";
+        session.state = LoginState::accountSex;
+        return;
+
+    case LoginState::accountSex:
+    {
+        const auto answer = line.empty() ? '\0' : static_cast<char>(std::toupper(static_cast<unsigned char>(line[0])));
+        if (answer != 'M' && answer != 'F')
+        {
+            session.output += "Please answer M or F.\r\nAre you male, or female (M/F)? ";
+            return;
+        }
+        session.commandState.accountSex = static_cast<std::uint8_t>(answer);
         session.output += "Character name: ";
         session.state = LoginState::characterName;
         return;
+    }
 
     case LoginState::rename:
     {
@@ -1759,18 +1670,50 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
             return;
         }
         session.character->characterClass = static_cast<std::int16_t>(selected);
-        const auto *race = data_.race(session.character->race);
-        if (!race)
+        // Native class acceptance (session_entry_methods.cpp): with the lawful
+        // option on and a restored legal score below one, WCCTEXT messages 1-2
+        // ask for the lawful choice before the stat editor opens.
+        if (world_->settings.askLawfulAlignment &&
+            get_saved_evil_points(session.character->native.bbsName, *playerStore_) < 1)
         {
+            std::string text;
+            appendOriginalTextMessage(text, 1);
+            appendOriginalTextMessage(text, 2);
+            session.output += terminalText(text);
+            session.state = LoginState::lawfulAnswer;
             return;
         }
-        session.character->stats = race->minimumStats;
-        session.character->characterPointsRemaining = race->startingCharacterPoints;
-        saveInitialCharacterPointsScratch(session.nativeSlot, session.character->characterPointsRemaining);
-        session.editorSelection = 0;
-        session.editorExitChoice = 0;
-        session.state = LoginState::statEditor;
-        showStatEditor(session);
+        openCreationStatEditor(session);
+        return;
+    }
+
+    case LoginState::lawfulAnswer:
+    {
+        std::vector<std::string> words;
+        {
+            std::size_t at = 0;
+            while (at < line.size())
+            {
+                const auto start = line.find_first_not_of(" \t", at);
+                if (start == std::string::npos)
+                {
+                    break;
+                }
+                const auto stop = line.find_first_of(" \t", start);
+                words.push_back(line.substr(start, stop == std::string::npos ? std::string::npos : stop - start));
+                at = stop == std::string::npos ? line.size() : stop;
+            }
+        }
+        const auto answer = words.size() == 1 ? std::toupper(static_cast<unsigned char>(words[0][0])) : 0;
+        if (answer != 'Y' && answer != 'N')
+        {
+            std::string text(session_entry_text::answerYesOrNo);
+            appendOriginalTextMessage(text, 2);
+            session.output += terminalText(text);
+            return;
+        }
+        session.character->lawfulChoice = answer == 'Y' ? 1 : 0;
+        openCreationStatEditor(session);
         return;
     }
 
@@ -1805,390 +1748,218 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
     }
 }
 
-void GameRuntime::showStatEditor(Session &session, std::string_view notice)
+void GameRuntime::openStatEditor(Session &session, bool creating)
 {
-    const auto *race = data_.race(session.character->race);
-    const auto *characterClass = data_.characterClass(session.character->characterClass);
-    if (!race)
+    auto &character = *session.character;
+    auto editor = std::make_shared<StatEditorSession>();
+    if (creating)
     {
+        // The new character's record as create_player leaves it for edit_character_stats: the given and family
+        // names, race, class, the race minimum of every stat and the race's starting CP.
+        auto &draft = editor->draft;
+        draft = character.native;
+        copyPlayerName(draft.characterName.first, character.givenName);
+        copyPlayerName(draft.characterName.last, character.familyName);
+        draft.raceId = static_cast<std::uint16_t>(character.race);
+        draft.classId = static_cast<std::uint16_t>(character.characterClass);
+        draft.effectiveIntellect = draft.intellect = static_cast<std::uint16_t>(character.stats[0]);
+        draft.effectiveWillpower = draft.willpower = static_cast<std::uint16_t>(character.stats[1]);
+        draft.effectiveStrength = draft.strength = static_cast<std::uint16_t>(character.stats[2]);
+        draft.effectiveHealth = draft.health = static_cast<std::uint16_t>(character.stats[3]);
+        draft.effectiveAgility = draft.agility = static_cast<std::uint16_t>(character.stats[4]);
+        draft.effectiveCharm = draft.charm = static_cast<std::uint16_t>(character.stats[5]);
+        draft.characterPointsAt6E2 = character.characterPointsRemaining;
+        draft.characterPointsAt6FA = character.characterPointsRemaining;
+        draft.hairLengthAt6DC = character.hairLength;
+        draft.hairColorAt6DD = character.hairColor;
+        draft.eyeColorAt6DF = character.eyeColor;
+    }
+    PlayerRecord &record = creating ? editor->draft : character.native;
+    StatEditorForm::Setup setup;
+    setup.user = session.nativeSlot;
+    setup.player = &record;
+    setup.race = world_->content.get_race_data(record.raceId);
+    setup.characterClass = world_->content.get_class_data(record.classId);
+    setup.creating = creating;
+    setup.blankLastNameAllowed = world_->ini.blankLastNameAllowed != 0;
+    // Worldgroup opens EDITCHA1 for an ANSI terminal of at least 80 x 23; the host's terminals are ANSI.
+    setup.fullScreen = true;
+    setup.saveInitialCharacterPoints = [this](int user, std::uint16_t points)
+    { saveInitialCharacterPointsScratch(user, points); };
+    if (!setup.race || !setup.characterClass)
+    {
+        session.output += "\r\n[Reconstruction gap] Race or class records are unavailable.\r\n";
         return;
     }
-    const CharacterStatScreenView view{
-        session.character->givenName,
-        session.character->familyName,
-        race->name,
-        characterClass ? std::string_view(characterClass->name) : std::string_view("Adventurer"),
-        session.editingExistingStats ? session.editorMinimumStats : race->minimumStats,
-        race->maximumStats,
-        session.character->stats,
-        kHairLengthChoices[session.character->hairLength],
-        kHairColorChoices[session.character->hairColor],
-        kEyeColorChoices[session.character->eyeColor],
-        session.character->characterPointsRemaining,
-        session.editorSelection,
-        kEditorExitChoices[session.editorExitChoice],
-    };
-    session.output += renderCharacterStatScreen(view);
-    if (!notice.empty())
-    {
-        session.output.append(notice.data(), notice.size());
-        session.output += "\r\n";
-    }
-    session.output += "Stat: ";
+    editor->form = std::make_unique<StatEditorForm>(setup);
+    session.statEditor = editor;
+    session.state = LoginState::statEditor;
+    session.output += editor->form->open();
 }
 
-void GameRuntime::handleStatEditor(Session &session, const std::string &submitted)
+void GameRuntime::handleStatEditor(Session &session, const std::string &line)
 {
-    const auto *race = data_.race(session.character->race);
-    if (!race)
-    {
-        return;
-    }
-    // The TCP host prefixes a buffered field with CSI A when Up/Back-tab
-    // commits it. Validation failures retain the field; accepted edits move
-    // backward. Ordinary line/API submissions continue to advance.
-    const bool backward = submitted.compare(0, 3, "\x1b[A") == 0;
-    const auto line = backward ? submitted.substr(3) : submitted;
-    const int commitDirection = backward ? -1 : 1;
-    const auto &minimumStats = session.editingExistingStats ? session.editorMinimumStats : race->minimumStats;
-    const auto budget = session.editingExistingStats ? session.editorPointBudget : race->startingCharacterPoints;
-    const auto validate = [&](int field, std::string &value, int failureSelection = -1)
-    {
-        RaceRecord nativeRace{};
-        if (!data_.copyRecord(static_cast<std::uint32_t>(race->number), nativeRace))
-        {
-            showStatEditor(session, "Race record is unavailable.");
-            return false;
-        }
-        std::string error;
-        if (!validateStatEditorField(nativeRace, minimumStats, session.character->stats, budget, field, value, error,
-                                     world_->ini.blankLastNameAllowed != 0))
-        {
-            if (failureSelection >= 0)
-            {
-                session.editorSelection = failureSelection;
-            }
-            // Original FSD reports a rejected field with an error and bell;
-            // the CP display helper is not called and the form stays in place.
-            // This line-oriented host retains its prompt without repainting
-            // the unchanged chart.
-            session.output += error;
-            session.output += '\a';
-            session.output += "\r\nStat: ";
-            return false;
-        }
-        return true;
-    };
-    auto [command, argument] = splitCommand(line);
-    if (session.editorSelection == 13 && argument.empty())
-    {
-        if (command == "s")
-        {
-            command = "save";
-        }
-        else if (command == "e")
-        {
-            command = "edit";
-        }
-        else if (command == "q")
-        {
-            command = "quit";
-        }
-    }
-    const auto nextField = [&](int field, int direction)
-    {
-        int next = nextEditorField(field, direction);
-        if (session.editingExistingStats && next == 0)
-        {
-            next = nextEditorField(next, direction);
-        }
-        return next;
-    };
-    const auto finishExisting = [&](bool save)
-    {
-        ExistingStatForm form{session.character->stats, session.character->familyName, session.character->hairLength,
-                              session.character->hairColor, session.character->eyeColor};
-        // Keep form drafts separate from the live native record until ljndun.
-        applyNative(session);
-        auto host = commandHost(session);
-        session.state = LoginState::playing;
-        session.output += "\x1b[2J\x1b[H";
-        try
-        {
-            finishExistingStatEditor(*world_, session.character->native, form, save, *this, host);
-        }
-        catch (const NativeDependencyError &error)
-        {
-            session.output += "\r\n[Reconstruction gap] " + std::string(error.what()) + "\r\n";
-        }
-        session.editingExistingStats = false;
-        applyNative(session);
-        if (session.commandState.host.substateAt1C == 0x38)
-        {
-            session.state = LoginState::closing;
-        }
-    };
-    if (command == "next" || command == "tab")
-    {
-        session.editorSelection = nextField(session.editorSelection, 1);
-        showStatEditor(session);
-        return;
-    }
-    if (command == "prev" || command == "previous")
-    {
-        session.editorSelection = nextField(session.editorSelection, -1);
-        showStatEditor(session);
-        return;
-    }
-    if (command.empty())
-    {
-        if (session.editorSelection == 13)
-        {
-            command = lowercase(std::string(kEditorExitChoices[session.editorExitChoice]));
-        }
-        else
-        {
-            session.editorSelection = nextField(session.editorSelection, commitDirection);
-            showStatEditor(session);
-            return;
-        }
-    }
-    if (command == "edit" && session.editorSelection == 13)
-    {
-        session.editorSelection = session.editingExistingStats ? 1 : 0;
-        showStatEditor(session);
-        return;
-    }
-    if (command == "space" && session.editorSelection == 13)
-    {
-        session.editorExitChoice = (session.editorExitChoice + 1) % kEditorExitChoices.size();
-        showStatEditor(session);
-        return;
-    }
-    const bool cycleAppearance = command == "space";
-    if (command == "space" && session.editorSelection >= 10 && session.editorSelection <= 12)
-    {
-        command = session.editorSelection == 10 ? "hairlen" : session.editorSelection == 11 ? "haircolor" : "eyecolor";
-        argument = "next";
-    }
-    if (command == "space")
-    {
-        showStatEditor(session);
-        return;
-    }
-    const bool explicitField = command == "given" || command == "family" || command == "hairlen" ||
-                               command == "hairlength" || command == "haircolor" || command == "haircolour" ||
-                               command == "eyecolor" || command == "eyecolour" || editorStatIndex(command) >= 0;
-    if (command != "save" && command != "exit" && command != "cancel" && command != "quit" && command != "help" &&
-        command != "reset" && command != "show" && command != "stats" && !explicitField)
-    {
-        if (session.editorSelection == 0)
-        {
-            command = "given";
-            argument = line;
-        }
-        else if (session.editorSelection == 1)
-        {
-            command = "family";
-            argument = line;
-        }
-        else if (session.editorSelection >= 4 && session.editorSelection <= 9)
-        {
-            command = std::string(kEditorStatCommands[static_cast<std::size_t>(session.editorSelection - 4)]);
-            argument = line;
-        }
-        else if (session.editorSelection >= 10 && session.editorSelection <= 12)
-        {
-            command = session.editorSelection == 10   ? "hairlen"
-                      : session.editorSelection == 11 ? "haircolor"
-                                                      : "eyecolor";
-            argument = line;
-        }
-    }
-    if (command == "show" || command == "stats")
-    {
-        showStatEditor(session);
-        return;
-    }
-    if (command == "help")
-    {
-        showStatEditor(session, "GIVEN/FAMILY name; STR/INT/WIL/AGI/HEA/CHA value; "
-                                "HAIRLEN/HAIRCOLOR/EYECOLOR choice; Tab/arrow selects; "
-                                "Space cycles; RESET, SAVE, EXIT.");
-        return;
-    }
-    if (command == "save")
-    {
-        if (!validate(0, session.character->givenName, 0))
-        {
-            return;
-        }
-        // The recovered INI byte controls both the creation and training form.
-        if (!validate(1, session.character->familyName, 1))
-        {
-            return;
-        }
-        if (session.editingExistingStats)
-        {
-            finishExisting(true);
-            return;
-        }
-        // The native new-character save rejects given names recognized by
-        // parse_command before its later player/monster name scan. Pad the
-        // input because the recovered BORROW branch reads through byte 8.
-        std::array<char, 16> commandName{};
-        std::copy(session.character->givenName.begin(), session.character->givenName.end(), commandName.begin());
-        std::int32_t parsedCommand = 0;
-        if (wccmmud::parse_command(parsedCommand, commandName.data()) != 0)
-        {
-            session.editorSelection = 0;
-            showStatEditor(session, "That given name is already in use.");
-            return;
-        }
-        // Native player/known-monster collisions are deferred to 00402d12.
-        uppercaseFirst(session.character->givenName);
-        uppercaseFirst(session.character->familyName);
-        session.character->name = session.character->givenName;
-        if (!session.character->familyName.empty())
-        {
-            session.character->name += " " + session.character->familyName;
-        }
-        session.output += "\x1b[2J\x1b[H";
-        finishCharacterCreation(session);
-        return;
-    }
-    if (command == "cancel" || command == "exit" || command == "quit")
-    {
-        if (session.editingExistingStats)
-        {
-            finishExisting(false);
-            return;
-        }
-        session.character.reset();
-        if (session.nativeMenuFlow)
-        {
-            session.state = LoginState::mainMenu;
-            session.commandState.host.substateAt1C = 0x38;
-            auto host = commandHost(&session, true);
-            std::string output;
-            displaySharedMainMenu(*world_, session.nativeSlot, host, output);
-            host.emit(session.nativeSlot, output);
-            return;
-        }
-        session.account.clear();
-        session.state = LoginState::account;
-        session.output += "\x1b[2J\x1b[HCharacter creation cancelled.\r\n"
-                          "Account name: ";
-        return;
-    }
-    if (command == "reset")
-    {
-        session.character->stats = session.editingExistingStats ? session.editorMinimumStats : race->minimumStats;
-        session.character->characterPointsRemaining =
-            session.editingExistingStats
-                ? static_cast<std::uint16_t>(session.editorPointBudget -
-                                             characterPointsUsed(*race, session.character->stats))
-                : race->startingCharacterPoints;
-        showStatEditor(session);
-        return;
-    }
+    // A line submitted through the API is the same keystrokes followed by Enter.
+    feedStatEditor(session, line + "\r");
+}
 
-    if (command == "given" || command == "family")
+void GameRuntime::feedStatEditor(Session &session, std::string_view bytes)
+{
+    const auto editor = session.statEditor;
+    if (!editor || !editor->form)
     {
-        if (command == "given" && session.editingExistingStats)
-        {
-            showStatEditor(session, "Given Name is read-only when training stats.");
-            return;
-        }
-        if (!validate(command == "given" ? 0 : 1, argument))
-        {
-            return;
-        }
-        if (command == "given")
-        {
-            session.character->givenName = argument;
-            uppercaseFirst(session.character->givenName);
-            session.editorSelection = nextField(0, commitDirection);
-        }
-        else
-        {
-            session.character->familyName = argument;
-            uppercaseFirst(session.character->familyName);
-            session.editorSelection = nextField(1, commitDirection);
-        }
-        session.character->name = session.character->givenName;
-        if (!session.character->familyName.empty())
-        {
-            session.character->name += " " + session.character->familyName;
-        }
-        showStatEditor(session);
         return;
     }
-
-    const auto setAppearance = [&](std::uint8_t &selected, const auto &choices, int field)
+    const int result = editor->form->receive(bytes, session.output);
+    if (result == 0)
     {
-        const auto wanted = lowercase(argument);
-        if (wanted.empty() || wanted == "next" || wanted == "space")
-        {
-            selected = static_cast<std::uint8_t>((selected + 1) % choices.size());
-        }
-        else
-        {
-            const auto found =
-                std::find_if(choices.begin(), choices.end(),
-                             [&](std::string_view choice) { return lowercase(std::string(choice)) == wanted; });
-            if (found == choices.end())
-            {
-                showStatEditor(session, "Choose a listed appearance value or NEXT.");
-                return;
-            }
-            selected = static_cast<std::uint8_t>(found - choices.begin());
-        }
-        session.editorSelection = cycleAppearance ? field : nextField(field, commitDirection);
-        showStatEditor(session);
+        return;
+    }
+    const bool save = result > 0;
+    const bool creating = editor->form->creating();
+    const auto answers = save ? editor->form->answers() : StatEditorForm::Answers{};
+    session.statEditor.reset();
+    if (creating)
+    {
+        finishCreationEditor(session, save, answers);
+        return;
+    }
+    // TRAIN STATS: ljndun through the native completion, with the form's answers.
+    ExistingStatForm form{session.character->stats, session.character->familyName, session.character->hairLength,
+                          session.character->hairColor, session.character->eyeColor};
+    if (save)
+    {
+        form = ExistingStatForm{answers.stats, answers.familyName, answers.hairLength, answers.hairColor,
+                                answers.eyeColor};
+    }
+    applyNative(session);
+    auto host = commandHost(session);
+    session.state = LoginState::playing;
+    try
+    {
+        finishExistingStatEditor(*world_, session.character->native, form, save, *this, host);
+    }
+    catch (const NativeDependencyError &error)
+    {
+        session.output += "\r\n[Reconstruction gap] " + std::string(error.what()) + "\r\n";
+    }
+    applyNative(session);
+    if (session.commandState.host.substateAt1C == 0x38)
+    {
+        session.state = LoginState::closing;
+    }
+}
+
+void GameRuntime::abandonCreationEditor(Session &session, std::string_view message)
+{
+    if (!message.empty())
+    {
+        session.output += terminalText(message);
+    }
+    session.character.reset();
+    if (session.nativeMenuFlow)
+    {
+        session.state = LoginState::mainMenu;
+        session.commandState.host.substateAt1C = 0x38;
+        auto host = commandHost(&session, true);
+        std::string output;
+        displaySharedMainMenu(*world_, session.nativeSlot, host, output);
+        host.emit(session.nativeSlot, output);
+        return;
+    }
+    session.account.clear();
+    session.state = LoginState::account;
+    session.output += "\r\nCharacter creation cancelled.\r\nAccount name: ";
+}
+
+void GameRuntime::finishCreationEditor(Session &session, bool save, const StatEditorForm::Answers &answers)
+{
+    if (!save)
+    {
+        abandonCreationEditor(session, {});
+        return;
+    }
+    // ljndun (00403e76) for a new character: the same name checks, then name validation.
+    constexpr std::string_view brightRed = "\x1b[[\x1b[1;31m| \b \b \b \b]";
+    const auto alphaOnly = [](const std::string &text)
+    { return std::all_of(text.begin(), text.end(), [](unsigned char ch) { return std::isalpha(ch) != 0; }); };
+    auto removeWhite = [](std::string text)
+    {
+        text.erase(std::remove_if(text.begin(), text.end(), [](unsigned char ch) { return std::isspace(ch) != 0; }),
+                   text.end());
+        return text;
     };
-    if (command == "hairlen" || command == "hairlength")
+    auto family = removeWhite(answers.familyName);
+    const bool validFamily = alphaOnly(family);
+    family = family.substr(0, 18);
+    if (family.empty() && world_->ini.blankLastNameAllowed == 0)
     {
-        setAppearance(session.character->hairLength, kHairLengthChoices, 10);
+        abandonCreationEditor(session, "You MUST have a last name!\rYou will have to start over again.\rPress Enter.\r");
         return;
     }
-    if (command == "haircolor" || command == "haircolour")
+    if (!validFamily)
     {
-        setAppearance(session.character->hairColor, kHairColorChoices, 11);
+        abandonCreationEditor(session,
+                              "Your last name contains invalid characters!\rYou will have to start over again.\r"
+                              "Press Enter.\r");
         return;
     }
-    if (command == "eyecolor" || command == "eyecolour")
+    auto given = removeWhite(std::string(trim(answers.givenName)));
+    const bool validGiven = alphaOnly(given);
+    given = given.substr(0, 10);
+    if (given.empty() || !validGiven)
     {
-        setAppearance(session.character->eyeColor, kEyeColorChoices, 12);
+        abandonCreationEditor(session, std::string(brightRed) +
+                                           "The name you have chosen is invalid!\rYou will have to start over "
+                                           "again.\rPress Enter.\r");
         return;
     }
-
-    const auto editor = editorStatIndex(command);
-    if (editor < 0)
+    uppercaseFirst(given);
+    std::array<char, 16> commandName{};
+    for (std::size_t index = 0; index < given.size(); ++index)
     {
-        showStatEditor(session, "Unknown field. Enter HELP for commands.");
+        commandName[index] = static_cast<char>(std::toupper(static_cast<unsigned char>(given[index])));
+    }
+    std::int32_t parsedCommand = 0;
+    if (wccmmud::parse_command(parsedCommand, commandName.data()) != 0)
+    {
+        abandonCreationEditor(session, std::string(brightRed) +
+                                           "The name you have chosen is already in use!\rYou will have to start "
+                                           "over again.\rPress Enter.\r");
         return;
     }
-    std::int32_t proposed = 0;
-    const auto parsed = std::from_chars(argument.data(), argument.data() + argument.size(), proposed);
-    if (argument.empty() || parsed.ec != std::errc{} || parsed.ptr != argument.data() + argument.size())
+    auto &character = *session.character;
+    const auto *race = data_.race(character.race);
+    character.givenName = given;
+    character.familyName = family;
+    uppercaseFirst(character.familyName);
+    character.name = character.givenName;
+    if (!character.familyName.empty())
     {
-        showStatEditor(session, "Enter a whole number, for example STR 50.");
-        return;
+        character.name += " " + character.familyName;
     }
-    const auto index = kEditorStatIndices[static_cast<std::size_t>(editor)];
-    if (!validate(6 + editor * 3, argument))
+    if (race)
     {
-        return;
+        character.characterPointsRemaining =
+            static_cast<std::uint16_t>(race->startingCharacterPoints - characterPointsUsed(*race, answers.stats));
     }
-    auto candidate = session.character->stats;
-    candidate[index] = static_cast<std::int16_t>(proposed);
-    const auto used = characterPointsUsed(*race, candidate);
-    session.character->stats = candidate;
-    session.character->characterPointsRemaining = static_cast<std::uint16_t>(budget - used);
-    session.editorSelection = nextField(editor + 4, commitDirection);
-    showStatEditor(session, std::string(kEditorStatLabels[editor]) + " is now " + std::to_string(proposed) + ". " +
-                                std::to_string(session.character->characterPointsRemaining) + " CP remaining.");
+    character.stats = answers.stats;
+    if (character.nativeReady)
+    {
+        // ljndun stores each answer as both the base and the effective stat; create_player left the effective
+        // stats at the race minimums, and the record merge keeps a native record's effective stats.
+        auto &player = character.native;
+        player.effectiveIntellect = player.intellect = static_cast<std::uint16_t>(answers.stats[0]);
+        player.effectiveWillpower = player.willpower = static_cast<std::uint16_t>(answers.stats[1]);
+        player.effectiveStrength = player.strength = static_cast<std::uint16_t>(answers.stats[2]);
+        player.effectiveHealth = player.health = static_cast<std::uint16_t>(answers.stats[3]);
+        player.effectiveAgility = player.agility = static_cast<std::uint16_t>(answers.stats[4]);
+        player.effectiveCharm = player.charm = static_cast<std::uint16_t>(answers.stats[5]);
+    }
+    character.hairLength = answers.hairLength;
+    character.hairColor = answers.hairColor;
+    character.eyeColor = answers.eyeColor;
+    finishCharacterCreation(session);
 }
 
 void GameRuntime::finishCharacterCreation(Session &session)
@@ -2196,7 +1967,7 @@ void GameRuntime::finishCharacterCreation(Session &session)
     const auto resources = initialResources(data_, makeStatusView(*session.character));
     if (!resources)
     {
-        showStatEditor(session, "Race or class records are unavailable.");
+        session.output += "\r\n[Reconstruction gap] Race or class records are unavailable.\r\n";
         return;
     }
     session.character->maximumHitPoints = resources->maximumHitPoints;
@@ -2222,6 +1993,18 @@ void GameRuntime::showRaceMenu(Session &session)
         session.output += "  " + std::to_string(race->number) + ") " + race->name + "\r\n";
     }
     session.output += "Race: ";
+}
+
+void GameRuntime::openCreationStatEditor(Session &session)
+{
+    const auto *race = data_.race(session.character->race);
+    if (!race)
+    {
+        return;
+    }
+    session.character->stats = race->minimumStats;
+    session.character->characterPointsRemaining = race->startingCharacterPoints;
+    openStatEditor(session, true);
 }
 
 void GameRuntime::showClassMenu(Session &session)
@@ -2271,6 +2054,22 @@ void GameRuntime::syncNative(Session &session)
             c.native.hairColorAt6DD = c.hairColor;
             c.native.eyeColorAt6DF = c.eyeColor;
             c.native.flagsAt7D4 |= 0x2080u;
+        }
+        // create_player copies the account sex; the class step's lawful answer
+        // sets the robbery restriction and legal score as alignmentInput does.
+        c.native.sex = session.commandState.accountSex;
+        if (c.lawfulChoice == 1)
+        {
+            c.native.robberyRestrictionAt544 = -10;
+            c.native.legalScore = -51;
+        }
+        else if (c.lawfulChoice == 0)
+        {
+            c.native.robberyRestrictionAt544 = 0;
+            if (c.native.legalScore < 0)
+            {
+                c.native.legalScore = 0;
+            }
         }
         refreshNativeClassTitle(data_, c.native);
     }
@@ -3057,21 +2856,8 @@ PlayerCommandHost GameRuntime::commandHost(Session *sender, bool preserveSenderN
     host.editCharacterStats = [this, peers](int user, bool creating)
     {
         auto &session = *peers.at(user);
-        if (session.character && data_.race(session.character->native.raceId) &&
-            data_.characterClass(session.character->native.classId))
-        {
-            saveInitialCharacterPointsScratch(user, session.character->native.characterPointsAt6E2);
-        }
-        clamp_character_appearance(session.character->native);
         applyNative(session);
-        session.editingExistingStats = !creating;
-        session.editorMinimumStats = session.character->stats;
-        session.editorPointBudget = session.character->native.characterPointsAt6FA;
-        // Existing native FSD locks Given Name and highlights Family Name.
-        session.editorSelection = creating ? 0 : 1;
-        session.editorExitChoice = 0;
-        session.state = LoginState::statEditor;
-        showStatEditor(session);
+        openStatEditor(session, creating);
     };
     host.prepareMenuPlayer = [peers](int user)
     {
@@ -3173,7 +2959,10 @@ void GameRuntime::rebuildRankings()
     } generation(*playerStore_);
     for (auto &[account, character] : characters_)
     {
-        if (character->nativeReady)
+        // generate_top_list scans the player file. A victim whose final reroll is
+        // still pending has had its row deleted and its live record cleared by
+        // commit_suicide, so it is not a candidate.
+        if (character->nativeReady && character->native.bbsName[0] != '\0')
         {
             generation.players.push_back(&character->native);
         }

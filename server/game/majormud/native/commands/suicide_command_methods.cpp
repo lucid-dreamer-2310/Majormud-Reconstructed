@@ -40,7 +40,7 @@ std::uint32_t cmd_suicide(PlayerRecord &player, std::int32_t commandMode, RoomRe
 
     if (player.suicidePasswordAt6E4[0] == '\0')
     {
-        if (commit_suicide(user, runtime.suicideItemDisposalState(), runtime.suicideSettings(), runtime) == 0)
+        if (runtime.commitSuicide(user) == 0)
         {
             return 1;
         }
@@ -55,6 +55,11 @@ std::uint32_t cmd_suicide(PlayerRecord &player, std::int32_t commandMode, RoomRe
         runtime.setHostSubstate(user, 0x86);
     }
     return 2;
+}
+
+std::uint32_t SuicideCommandRuntime::commitSuicide(int user)
+{
+    return commit_suicide(user, suicideItemDisposalState(), suicideSettings(), *this);
 }
 
 } // namespace wccmmud

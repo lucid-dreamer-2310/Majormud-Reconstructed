@@ -99,6 +99,16 @@ class ActionCommandRuntime : public ActionTargetRuntime, public RaceRecords, pub
         // the original DAT-driven placeholder behavior.
         virtual std::string formatActionText(std::string_view format,
                                              const std::vector<std::string_view> &arguments) = 0;
+        // Verified children of handle_ljn_actions, separable so a check can record them; the defaults call the
+        // production methods with this runtime.
+        virtual std::int32_t findMudAction(const char *query, ActionRecord &destination, const ActionNameIndex &index,
+                                           ActionTable &table);
+        virtual std::uint32_t findActionTarget(std::uint32_t room, std::uint32_t map, char *query,
+                                               std::uint32_t *targetType, std::uint32_t *auxiliary, int *matchCount,
+                                               std::uint32_t flags, MultipleOptions &options);
+        virtual void terminateMultipleMatches(MultipleOptions &options);
+        virtual std::string substituteActionText(const char *source, const PlayerRecord &actor, int user,
+                                                 const char *extra);
 };
 
 // Exported native name retained for the WCCACTS2 emote/action dispatcher.

@@ -140,8 +140,7 @@ void removeRoomItemByName(RoomRecord &room, const ItemRecord &item, GameCleanupR
     name[30] = '\0';
     std::uint8_t wasHidden = 0;
     std::int32_t uses = 0;
-    (void)remove_item_from_room(room.roomNumber, room.mapNumber, name, &wasHidden, &uses, runtime, runtime, runtime,
-                                runtime);
+    runtime.cleanupRemoveRoomItem(room.roomNumber, room.mapNumber, name, &wasHidden, &uses);
 }
 
 void clearInvalidGangHouse(RoomRecord &room, GangHouseState &house, GameCleanupRuntime &runtime)
@@ -211,11 +210,11 @@ void removeUnavailableHouseItems(RoomRecord &room, GangHouseState *houses, GameC
     for (std::size_t slot = 0; slot < 17; ++slot)
     {
         const auto itemNumber = room.visibleItemIdsAt470[slot];
-        if (itemNumber == 0 || !item_has_ability(0xb7, itemNumber, nullptr, runtime))
+        if (itemNumber == 0 || !runtime.cleanupItemHasAbility(0xb7, itemNumber, nullptr))
         {
             continue;
         }
-        const auto houseNumber = get_item_ability_value(0xb7, itemNumber, nullptr, runtime);
+        const auto houseNumber = runtime.cleanupItemAbilityValue(0xb7, itemNumber, nullptr);
         if (houseNumber > 10 || !houseUnavailable(nativeHouseIndex(houses, houseNumber)))
         {
             continue;
@@ -226,11 +225,11 @@ void removeUnavailableHouseItems(RoomRecord &room, GangHouseState *houses, GameC
     for (std::size_t slot = 0; slot < 15; ++slot)
     {
         const auto itemNumber = room.hiddenItemIdsAt4D8[slot];
-        if (itemNumber == 0 || !item_has_ability(0xb7, itemNumber, nullptr, runtime))
+        if (itemNumber == 0 || !runtime.cleanupItemHasAbility(0xb7, itemNumber, nullptr))
         {
             continue;
         }
-        const auto houseNumber = get_item_ability_value(0xb7, itemNumber, nullptr, runtime);
+        const auto houseNumber = runtime.cleanupItemAbilityValue(0xb7, itemNumber, nullptr);
         if (houseNumber > 10 || !houseUnavailable(nativeHouseIndex(houses, houseNumber)))
         {
             continue;
@@ -256,11 +255,11 @@ void restoreEvictedDeeds(RoomRecord &room, GangHouseState *houses, CleanupServic
     for (std::size_t slot = 0; slot < 20; ++slot)
     {
         const auto itemNumber = shop->itemIds[slot];
-        if (itemNumber == 0 || !item_has_ability(0xb5, itemNumber, nullptr, runtime))
+        if (itemNumber == 0 || !runtime.cleanupItemHasAbility(0xb5, itemNumber, nullptr))
         {
             continue;
         }
-        const auto houseNumber = get_item_ability_value(0xb5, itemNumber, nullptr, runtime);
+        const auto houseNumber = runtime.cleanupItemAbilityValue(0xb5, itemNumber, nullptr);
         if (houseNumber > 10 || !houseUnavailable(nativeHouseIndex(houses, houseNumber)) ||
             shop->currentStock[slot] == 1)
         {
@@ -296,11 +295,11 @@ void sweepVisibleItems(RoomRecord &room, std::int32_t &hiddenItems, CleanupServi
 
         if (item->visibilityAt39E == 0)
         {
-            if (!item_has_ability(0xb5, 0, item, runtime))
+            if (!runtime.cleanupItemHasAbility(0xb5, 0, item))
             {
                 continue;
             }
-            const auto houseNumber = get_item_ability_value(0xb5, 0, item, runtime);
+            const auto houseNumber = runtime.cleanupItemAbilityValue(0xb5, 0, item);
             removeRoomItemByName(room, *item, runtime);
             MMLog(services.log, runtime, "GANGHOUSE : Removing GANGHOUSE DEED %d from Room %u Map %u floor.\r\n",
                   houseNumber, static_cast<unsigned>(room.roomNumber), static_cast<unsigned>(room.mapNumber));
@@ -323,13 +322,16 @@ void sweepVisibleItems(RoomRecord &room, std::int32_t &hiddenItems, CleanupServi
             continue;
         }
 
-        const bool disposable = item->baseCostAt322 == 0 || item_has_ability(0x77, 0, item, runtime);
+        const bool disposable = item->baseCostAt322 == 0 || runtime.cleanupItemHasAbility(0x77, 0, item);
         if (disposable && item->gameLimit == 0)
         {
             clearVisibleItem(room, slot);
             continue;
         }
-        if (isPlacedItem(room, itemNumber) || item_has_ability(0x9a, 0, item, runtime))
+        // Both tests run: the ability is queried even for a placed item.
+        const bool placed = isPlacedItem(room, itemNumber);
+        const bool fixed = runtime.cleanupItemHasAbility(0x9a, 0, item);
+        if (placed || fixed)
         {
             continue;
         }
@@ -444,7 +446,7 @@ void sweepHiddenItems(RoomRecord &room, GameCleanupRuntime &runtime)
         {
             continue;
         }
-        const bool disposable = item->baseCostAt322 == 0 || item_has_ability(0x77, 0, item, runtime);
+        const bool disposable = item->baseCostAt322 == 0 || runtime.cleanupItemHasAbility(0x77, 0, item);
         if (disposable && item->gameLimit == 0)
         {
             clearHiddenItem(room, slot);
@@ -472,7 +474,7 @@ void discoverGangHouses(GangHouseState *houses, CleanupServices services, GameCl
         {
             for (const auto itemNumber : player.inventoryItems)
             {
-                if (itemNumber == 0 || !item_has_ability(0xb5, itemNumber, nullptr, runtime))
+                if (itemNumber == 0 || !runtime.cleanupItemHasAbility(0xb5, itemNumber, nullptr))
                 {
                     continue;
                 }
@@ -481,7 +483,7 @@ void discoverGangHouses(GangHouseState *houses, CleanupServices services, GameCl
                 {
                     continue;
                 }
-                const auto value = get_item_ability_value(0xb5, 0, item, runtime);
+                const auto value = runtime.cleanupItemAbilityValue(0xb5, 0, item);
                 const auto houseNumber = static_cast<std::uint16_t>(value);
                 if (houseNumber >= 11)
                 {
@@ -493,7 +495,7 @@ void discoverGangHouses(GangHouseState *houses, CleanupServices services, GameCl
                 // TODO: fix after compatibility validation for malformed DATs.
                 std::strcpy(house.leader, player.bbsName);
                 std::strcpy(house.gang, player.gangNameAt6C8);
-                const auto taxValue = get_item_ability_value(0xb6, 0, item, runtime);
+                const auto taxValue = runtime.cleanupItemAbilityValue(0xb6, 0, item);
                 house.tax = static_cast<std::uint32_t>(taxValue) * 100u;
                 house.flags = 0;
                 house.occupied = 1;
@@ -552,7 +554,7 @@ void collectGangHouseTaxes(GangHouseState *houses, CleanupServices services, Gam
                     runtime.dfaGetAbsLock(nullptr, position, 0, 0);
                     if (!runtime.dfaUpdateDup(&bankbook, sizeof bankbook))
                     {
-                        runtime.internal_error("Failed update of bankbook during Ganghouse cleanup", -1);
+                        runtime.internal_error("Failed update of bankbook during Ganghouse Taxation", -1);
                     }
                 }
             }
@@ -665,14 +667,15 @@ std::int32_t sweepRooms(GangHouseState *houses, CleanupServices services, GameCl
 
 std::int32_t forgivenessFor(std::int32_t elapsedTicks, const PlayerRecord &player, const CleanupSettings &settings)
 {
-    if ((player.flagsAt700 & 0x0040u) != 0)
+    std::int32_t result = 2;
+    if ((player.flagsAt700 & 0x0040u) == 0)
     {
-        return 2;
+        const auto periods =
+            static_cast<std::uint32_t>(elapsedTicks) / static_cast<std::uint32_t>(settings.ticksPerForgiveness);
+        const auto raw = periods * static_cast<std::uint32_t>(settings.forgivenessPerPeriod) + 3u;
+        result = signedDword(raw);
     }
-    const auto periods =
-        static_cast<std::uint32_t>(elapsedTicks) / static_cast<std::uint32_t>(settings.ticksPerForgiveness);
-    const auto raw = periods * static_cast<std::uint32_t>(settings.forgivenessPerPeriod) + 3u;
-    auto result = signedDword(raw);
+    // The cap applies to the flagged amount as well.
     if (result > settings.forgivenessCap)
     {
         result = settings.forgivenessCap;
@@ -737,7 +740,7 @@ void cleanPlayerItemArray(std::uint32_t (&items)[Count], std::int16_t (&uses)[Co
         }
         if (uses[slot] >= 0)
         {
-            const auto replacement = get_item_ability_value(0x79, itemNumber, nullptr, runtime);
+            const auto replacement = runtime.cleanupItemAbilityValue(0x79, itemNumber, nullptr);
             if (replacement != 0)
             {
                 uses[slot] = signedWord(static_cast<std::uint16_t>(replacement));
@@ -745,12 +748,12 @@ void cleanPlayerItemArray(std::uint32_t (&items)[Count], std::int16_t (&uses)[Co
         }
 
         std::int32_t removedUses = 0;
-        if (item_has_ability(0x95, itemNumber, nullptr, runtime))
+        if (runtime.cleanupItemHasAbility(0x95, itemNumber, nullptr))
         {
-            (void)remove_item_from_inventory(-1, itemNumber, &removedUses, &player, runtime, runtime, runtime, runtime);
+            runtime.cleanupRemoveInventoryItem(-1, itemNumber, &removedUses, &player);
         }
 
-        const auto houseNumber = get_item_ability_value(0xb7, itemNumber, nullptr, runtime);
+        const auto houseNumber = runtime.cleanupItemAbilityValue(0xb7, itemNumber, nullptr);
         if (houseNumber == 0 || houseNumber > 10)
         {
             continue;
@@ -758,7 +761,7 @@ void cleanPlayerItemArray(std::uint32_t (&items)[Count], std::int16_t (&uses)[Co
         auto &house = nativeHouseIndex(houses, houseNumber);
         if (houseUnavailable(house))
         {
-            (void)remove_item_from_inventory(-1, itemNumber, &removedUses, &player, runtime, runtime, runtime, runtime);
+            runtime.cleanupRemoveInventoryItem(-1, itemNumber, &removedUses, &player);
             if (runtime.sameas(house.leader, player.bbsName) != 0)
             {
                 player.flagsAt7D4 |= 0x0800u;
@@ -770,7 +773,7 @@ void cleanPlayerItemArray(std::uint32_t (&items)[Count], std::int16_t (&uses)[Co
         }
         if (runtime.sameas(player.gangNameAt6C8, house.gang) == 0)
         {
-            (void)remove_item_from_inventory(-1, itemNumber, &removedUses, &player, runtime, runtime, runtime, runtime);
+            runtime.cleanupRemoveInventoryItem(-1, itemNumber, &removedUses, &player);
         }
     }
 }
@@ -838,7 +841,7 @@ void cleanPlayers(GangHouseState *houses, CleanupServices services, GameCleanupR
     {
         runtime.internal_error(std::to_string(cleaned) + " users, " + std::to_string(totalMinutes) + " minutes, " +
                                    std::to_string(totalForgiven) + " evil points, " + std::to_string(totalUsers) +
-                                   " total users",
+                                   " total users.\r",
                                -1);
     }
 }
@@ -872,10 +875,10 @@ void pruneDisbandedGangs(GameCleanupRuntime &runtime)
 
 void ljngame_mcurou(CleanupServices services, GameCleanupRuntime &runtime, CleanupSettings settings)
 {
-    // House zero and the string/count fields intentionally retain stack data;
-    // the DLL initializes only these three fields for houses 1 through 10.
-    // Standard DAT values avoid every read of an unconfigured entry.
-    GangHouseState houses[11];
+    // The DLL initializes only these three fields for houses 1 through 10 and
+    // leaves house 0 and the names on its stack uninitialized; the table is
+    // zeroed here so an undiscovered house reads as empty names.
+    GangHouseState houses[11]{};
     for (int house = 1; house <= 10; ++house)
     {
         houses[house].flags = 0;
@@ -911,10 +914,39 @@ void ljngame_mcurou(CleanupServices services, GameCleanupRuntime &runtime, Clean
     }
 
     cleanPlayers(houses, services, runtime, settings);
-    save_buffers(0, services.buffers, runtime);
+    runtime.cleanupSaveBuffers(services.buffers);
     pruneDisbandedGangs(runtime);
     runtime.shocst("MajorMUD - Notice", "Cleanup Complete");
     close_mm_log(services.log, runtime);
+}
+
+bool GameCleanupRuntime::cleanupItemHasAbility(std::uint32_t ability, std::uint32_t itemNumber,
+                                               const ItemRecord *item)
+{
+    return item_has_ability(ability, itemNumber, item, *this);
+}
+
+std::int32_t GameCleanupRuntime::cleanupItemAbilityValue(std::uint32_t ability, std::uint32_t itemNumber,
+                                                         const ItemRecord *item)
+{
+    return get_item_ability_value(ability, itemNumber, item, *this);
+}
+
+void GameCleanupRuntime::cleanupRemoveInventoryItem(int user, std::uint32_t itemNumber, std::int32_t *uses,
+                                                    PlayerRecord *player)
+{
+    (void)remove_item_from_inventory(user, itemNumber, uses, player, *this, *this, *this, *this);
+}
+
+void GameCleanupRuntime::cleanupRemoveRoomItem(std::uint32_t room, std::uint32_t map, const char *name,
+                                               std::uint8_t *wasHidden, std::int32_t *uses)
+{
+    (void)remove_item_from_room(room, map, name, wasHidden, uses, *this, *this, *this, *this);
+}
+
+void GameCleanupRuntime::cleanupSaveBuffers(const BufferAllocationState &buffers)
+{
+    save_buffers(0, buffers, *this);
 }
 
 } // namespace wccmmud

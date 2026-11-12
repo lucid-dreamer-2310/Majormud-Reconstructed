@@ -21,7 +21,8 @@ class UseCommandRuntime : public BufferedGameOutput, public ItemRecords, public 
         virtual void terminateMultipleMatches(bool discard) = 0;
         virtual bool userCanUse(const PlayerRecord &player, const ItemRecord &item) = 0;
 
-        virtual std::uint32_t cmdLook(PlayerRecord &player) = 0;
+        // Native cmd_look receives the command context (0x6e for READ).
+        virtual std::uint32_t cmdLook(PlayerRecord &player, std::int32_t context) = 0;
         virtual std::uint32_t cmdLight(PlayerRecord &player, std::int32_t context) = 0;
         virtual bool performSpecialCommand(int user, std::uint32_t textBlock) = 0;
         virtual void prfPrompt(int user) = 0;
@@ -30,6 +31,12 @@ class UseCommandRuntime : public BufferedGameOutput, public ItemRecords, public 
                                                std::uint32_t &targetType, std::uint32_t &auxiliary,
                                                std::int32_t &ordinal, std::uint32_t flags) = 0;
         virtual bool diagnosticsEnabled(int user) const = 0;
+        // prf("Target type: %d, target: %d\r") at 00460fc2 pushes only the type;
+        // the second %d reads the caller's EDI saved in cmd_use's frame.
+        virtual std::int32_t callerSavedEdi() const
+        {
+            return 0;
+        }
 
         virtual bool useNoTarget(ItemRecord &item, int user, std::int32_t actionType) = 0;
         virtual bool usePlayerTarget(ItemRecord &item, int user, int targetUser, std::int32_t actionType) = 0;

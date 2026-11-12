@@ -861,7 +861,7 @@ bool move_player_to_fighter(PlayerRecord *player, FighterView *fighter, std::int
 
     if (attackState.attackTypeAt4877E4 == 4)
     {
-        auto rating = add32(static_cast<std::int16_t>(player->martialArts), player->effectiveAgility);
+        auto rating = add32(static_cast<std::int16_t>(player->stealth), player->effectiveAgility); // +0x5fa
         rating /= 2;
         if ((player->flagsAt7D4 & 0x40u) != 0)
         {
@@ -947,7 +947,8 @@ bool move_player_to_fighter(PlayerRecord *player, FighterView *fighter, std::int
     if (attackState.attackTypeAt4877E0 == 4)
     {
         fighter->valueAt14 = player->energyAtB8;
-        const auto baseDamage = add32(mul32(player->level, 2), static_cast<std::int16_t>(player->martialArts) / 10);
+        // The backstab base and the surprise rating read stealth (+0x5fa), not martial arts.
+        const auto baseDamage = add32(mul32(player->level, 2), static_cast<std::int16_t>(player->stealth) / 10);
         secondary = 0;
         const auto minimumAbility = ability(0x75, 0x76, &secondary);
         fighter->minimumDamage = add32(minimumAbility, add32(mul32(fighter->minimumDamage, 2), baseDamage));
@@ -1085,6 +1086,49 @@ bool move_monster_to_fighter(const MonsterRecord *monster, FighterView *fighter,
                              std::int32_t ratingPenalty, MonsterRecords &monsters, SpellRecords &spells,
                              ItemRecords &items, MessageCache &messages)
 {
+    class Children final : public MonsterFighterChildren
+    {
+        public:
+            Children(const MonsterRecord *monster, MonsterRecords &monsters, SpellRecords &spells,
+                     ItemRecords &items, MessageCache &messages)
+                : m_monster(monster), m_monsters(monsters), m_spells(spells), m_items(items), m_messages(messages)
+            {
+            }
+            void setKnown(const KnownMonsterRecord *record) override
+            {
+                known = record;
+            }
+            const KnownMonsterRecord *known = nullptr;
+            std::int32_t abilityValue(std::uint32_t ability) override
+            {
+                return get_monster_ability_value(ability, 0, m_monster, known, m_monsters, m_spells, m_items);
+            }
+            bool hasAbility(std::uint32_t ability) override
+            {
+                return monster_has_ability(ability, 0, *m_monster, known, m_monsters, m_spells, m_items);
+            }
+            const MessageRecord *messageData(std::uint32_t number) override
+            {
+                return m_messages.get_message_data(number);
+            }
+
+        private:
+            const MonsterRecord *m_monster;
+            MonsterRecords &m_monsters;
+            SpellRecords &m_spells;
+            ItemRecords &m_items;
+            MessageCache &m_messages;
+    };
+    Children children(monster, monsters, spells, items, messages);
+    return move_monster_to_fighter(monster, fighter, attackIndex, requestedMode, attackState, ratingPenalty,
+                                   monsters, items, children);
+}
+
+bool move_monster_to_fighter(const MonsterRecord *monster, FighterView *fighter, std::int32_t attackIndex,
+                             std::int8_t requestedMode, const AttackCommandState &attackState,
+                             std::int32_t ratingPenalty, MonsterRecords &monsters, ItemRecords &items,
+                             MonsterFighterChildren &children)
+{
     if (!monster || !fighter || attackIndex < 0 || attackIndex >= 5)
     {
         return false;
@@ -1094,9 +1138,9 @@ bool move_monster_to_fighter(const MonsterRecord *monster, FighterView *fighter,
     {
         return false;
     }
+    children.setKnown(known);
 
-    const auto ability = [&](std::uint32_t number)
-    { return get_monster_ability_value(number, 0, monster, known, monsters, spells, items); };
+    const auto ability = [&](std::uint32_t number) { return children.abilityValue(number); };
     fighter->defenseBonus = 0;
     if (static_cast<std::int8_t>(monster_fighter_alignment_mode(*known)) != requestedMode)
     {
@@ -1110,7 +1154,7 @@ bool move_monster_to_fighter(const MonsterRecord *monster, FighterView *fighter,
             fighter->defenseBonus = ability(0x18);
         }
     }
-    if (monster_has_ability(9, 0, *monster, known, monsters, spells, items))
+    if (children.hasAbility(9))
     {
         fighter->defenseBonus += 10;
     }
@@ -1140,7 +1184,7 @@ bool move_monster_to_fighter(const MonsterRecord *monster, FighterView *fighter,
         copyText(text.weaponName, weapon->name);
         if (weapon->hitMessageAt40C != 0)
         {
-            if (const auto *message = messages.get_message_data(weapon->hitMessageAt40C))
+            if (const auto *message = children.messageData(weapon->hitMessageAt40C))
             {
                 copyText(text.hitToAttacker, message->line1);
                 copyText(text.hitToDefender, message->line2);
@@ -1150,7 +1194,7 @@ bool move_monster_to_fighter(const MonsterRecord *monster, FighterView *fighter,
         }
         if (weapon->missMessageAt410 != 0)
         {
-            if (const auto *message = messages.get_message_data(weapon->missMessageAt410))
+            if (const auto *message = children.messageData(weapon->missMessageAt410))
             {
                 copyText(text.missToAttacker, message->line1);
                 copyText(text.missToDefender, message->line2);
@@ -1180,8 +1224,10 @@ bool move_monster_to_fighter(const MonsterRecord *monster, FighterView *fighter,
     fighter->attackRating = known->attackRatingsAt12E[profile];
     if (attackState.attackTypeAt4877E4 == 4)
     {
-        fighter->defenseRating =
-            (monster->defenseRatingAt10C / 2 + static_cast<std::int32_t>(known->backstabDefenseAt72) * 2) / 2;
+        // The DLL reads only the low byte of the backstab defence word.
+        fighter->defenseRating = (monster->defenseRatingAt10C / 2 +
+                                  static_cast<std::int32_t>(static_cast<std::uint8_t>(known->backstabDefenseAt72)) * 2) /
+                                 2;
     }
     else
     {
@@ -1232,6 +1278,13 @@ bool move_monster_to_fighter(const MonsterRecord *monster, FighterView *fighter,
 
 // 0042b345: both attack selectors and the shared result byte are reset before
 // building the temporary 0x24c-byte fighter view.
+bool FighterConstructionRuntime::movePlayerToFighter(PlayerRecord *player, FighterView *fighter,
+                                                     std::int8_t requestedMode, const AttackCommandState &attackState,
+                                                     bool &weaponTooFast)
+{
+    return move_player_to_fighter(player, fighter, requestedMode, attackState, weaponTooFast, *this);
+}
+
 bool is_weapon_too_fast_for_user(PlayerRecord *player, AttackCommandState &attackState,
                                  FighterConstructionRuntime &runtime)
 {
@@ -1239,7 +1292,7 @@ bool is_weapon_too_fast_for_user(PlayerRecord *player, AttackCommandState &attac
     attackState.setBoth(5);
     FighterView fighter{};
     const auto mode = player ? player_fighter_alignment_mode(*player) : 0;
-    move_player_to_fighter(player, &fighter, static_cast<std::int8_t>(mode), attackState, weaponTooFast, runtime);
+    runtime.movePlayerToFighter(player, &fighter, static_cast<std::int8_t>(mode), attackState, weaponTooFast);
     return weaponTooFast;
 }
 
@@ -1255,15 +1308,19 @@ void display_attack_values(int user, PlayerRecords &players, AttackCommandState 
 
     FighterView fighter{};
     bool ignoredWeaponSpeed = false;
-    move_player_to_fighter(player, &fighter, static_cast<std::int8_t>(player_fighter_alignment_mode(*player)),
-                           attackState, ignoredWeaponSpeed, runtime);
+    runtime.movePlayerToFighter(player, &fighter, static_cast<std::int8_t>(player_fighter_alignment_mode(*player)),
+                                attackState, ignoredWeaponSpeed);
 
     output.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]");
     output.append("\x1b[[\x1b[1m| \b \b \b]\x1b[[\x1b[31m| \b \b \b]");
-    char line[160]{};
-    std::snprintf(line, sizeof line, "AV %-5d DV %-5d DR %-5d DG %-4d EU %-5d D %5d/%-5d CR %3d\r",
-                  fighter.attackRating, fighter.defenseRating, fighter.armor, fighter.defensiveChanceAt20,
-                  fighter.valueAt14, fighter.minimumDamage, fighter.maximumDamage, fighter.criticalChance);
+    // Three native prf calls (00481662, 00481673, 00481684).
+    char line[96]{};
+    std::snprintf(line, sizeof line, "AV %-5d DV %-5d ", fighter.attackRating, fighter.defenseRating);
+    output.append(line);
+    std::snprintf(line, sizeof line, "DR %-5d DG %-4d ", fighter.armor, fighter.defensiveChanceAt20);
+    output.append(line);
+    std::snprintf(line, sizeof line, "EU %-5d D %5d/%-5d CR %3d\r", fighter.valueAt14, fighter.minimumDamage,
+                  fighter.maximumDamage, fighter.criticalChance);
     output.append(line);
     output.tell_user(output.currentUser());
 }
@@ -1330,10 +1387,10 @@ void add_quest_exp(int user, std::uint32_t amount, bool display, PlayerRecords &
     }
     if (display)
     {
+        // Two native prf calls: the ANSI prefix and "You gain %s experience.\r"
+        // with spr("%ld") of the remaining amount.
         output.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]");
-        output.append("You gain ");
-        output.append(std::to_string(static_cast<std::int32_t>(amount)));
-        output.append(" experience.\r");
+        output.append("You gain " + std::to_string(static_cast<std::int32_t>(amount)) + " experience.\r");
         output.prf_prompt(user);
         output.tell_user(user);
     }

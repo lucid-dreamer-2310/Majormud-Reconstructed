@@ -1,6 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <ItemGroup>
-    <ProjectReference Include="../Wayfarer.Terminal/Wayfarer.Terminal.csproj" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.10" />
-  </ItemGroup>
-</Project>

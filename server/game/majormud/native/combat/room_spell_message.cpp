@@ -59,8 +59,8 @@ void display_room_spell_result(const char *resultFormat, int user, const SpellRe
     }
     if (message && message->line3[0] != '\0')
     {
-        output.append(message->line3);
-        output.append("\r");
+        // One prf("%s\r", line3) in the DLL.
+        output.append(std::string(message->line3) + '\r');
     }
     output.prfPrompt(user);
     output.tell_user(user);

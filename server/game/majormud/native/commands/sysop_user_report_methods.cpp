@@ -28,12 +28,9 @@ void appendReportRow(const PlayerRecord &player, std::string_view suffix, SysopU
     std::string gameId(fieldView(player.name, 11));
     gameId.push_back(' ');
     gameId.append(fieldView(player.name + 11, 19));
-    runtime.append(leftField(fieldView(player.bbsName, sizeof player.bbsName), 29));
-    runtime.append(" ");
-    runtime.append(leftField(gameId, 25));
-    runtime.append(" ");
-    runtime.append(suffix);
-    runtime.append("\r");
+    // One native prf("%-29.29s %-25.25s %s\r", userid, spr("%s %s", first, last), suffix).
+    runtime.append(leftField(fieldView(player.bbsName, sizeof player.bbsName), 29) + " " + leftField(gameId, 25) +
+                   " " + std::string(suffix) + "\r");
 }
 
 } // namespace
@@ -45,10 +42,8 @@ void display_sysop_user_report(int user, std::int32_t mode, const char *filter, 
     runtime.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
                    "\x1b[[\x1b[0;37m| \b \b \b \b]");
     runtime.append(mode == 1 ? "Users who will not show in topten\r" : "Users of the Realm\r");
-    runtime.append(leftField("Userid", 29));
-    runtime.append(" ");
-    runtime.append(leftField("GameID", 25));
-    runtime.append("\r");
+    // One prf("%-29.29s %-25.25s\r", "Userid", "GameID").
+    runtime.append(leftField("Userid", 29) + " " + leftField("GameID", 25) + "\r");
     runtime.tell_user(user);
     runtime.clrprf();
 
@@ -72,8 +67,14 @@ void display_sysop_user_report(int user, std::int32_t mode, const char *filter, 
     }
     state.filterAt18[19] = '\0';
 
+    // The DLL writes the substate through _usrptr, the current user; callers report on the current user.
     runtime.setHostSubstate(user, 0x87);
-    display_next_reported_user(user, store, runtime);
+    runtime.displayNextReportedUser(user, store);
+}
+
+void SysopUserReportRuntime::displayNextReportedUser(int user, SysopUserReportStore &store)
+{
+    display_next_reported_user(user, store, *this);
 }
 
 // 0043cd0a. One invocation advances at most one Btrieve record; filtered-out

@@ -1,4 +1,5 @@
 #include "quarter4_command_runtime.hpp"
+#include "native_dependency.hpp"
 #include "player_command_runtime.hpp"
 #include "player_store.hpp"
 #include "command_input.hpp"
@@ -691,7 +692,7 @@ class SysopAdapter final : public UnsupportedSysopAdapter,
                         // asking CRT free to release this unrelated C++ buffer.
                         if (pair == incomingRegisterData_)
                         {
-                            std::abort();
+                            native_fatal("galfree of cmd_sysop's static EDI (00416ab9)");
                         }
                         std::free(pair);
                     }

@@ -199,6 +199,16 @@ class ModuleInitializationRuntime : public ModuleScheduleRuntime,
         virtual void preloadAndGenerateBuffers() = 0;
         virtual void generateTopList() = 0;
         virtual void buildKaiPowerCache() = 0;
+
+        // Verified children, reached through default virtuals so a check can record them.
+        virtual void initReloadOptions(RuntimeOptionSettings &settings, CurrencyNames &names, std::uint8_t policy);
+        virtual bool initApplyActivation(const char *code, std::int32_t productId, const char *turnNumber,
+                                         ActivationState &activation, RegistrationEncodingState &encoding);
+        virtual void initAllocateBuffers(BufferAllocationState &buffers);
+        virtual void initRegisterAgent();
+        virtual void initDetectSubbbs(bool &supported);
+        virtual void initVacation(VacationState &vacation);
+        virtual void initAutocombat(AutocombatState &autocombat, std::size_t terminalCount);
 };
 
 // 00401aaa, exported as _init__wccmmud.

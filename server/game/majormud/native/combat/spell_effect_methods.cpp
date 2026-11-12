@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 namespace wccmmud
 {
@@ -167,15 +168,16 @@ void display_spell_success(int casterUser, int targetUser, const SpellRecord *sp
             runtime.append(formatSpellTemplate(ability120Caster, renderedTarget));
             runtime.append("\r");
         }
+        // One native prf: the format is the template with a CR appended (sprintf "%s\r").
+        const std::string format = casterTemplate + "\r";
         if (alternateArguments)
         {
-            runtime.append(formatSpellTemplate(casterTemplate, renderedTarget, value));
+            runtime.append(formatSpellTemplate(format, renderedTarget, value));
         }
         else
         {
-            runtime.append(formatSpellTemplate(casterTemplate, spell->name, renderedTarget, value));
+            runtime.append(formatSpellTemplate(format, spell->name, renderedTarget, value));
         }
-        runtime.append("\r");
         runtime.prfPrompt(casterUser);
         runtime.tell_user(casterUser);
     }
@@ -195,21 +197,20 @@ void display_spell_success(int casterUser, int targetUser, const SpellRecord *sp
                 }
                 if (!targetTemplate.empty())
                 {
+                    const std::string format = targetTemplate + "\r"; // one native prf
                     if (alternateArguments)
                     {
-                        runtime.append(formatSpellTemplate(targetTemplate, value));
+                        runtime.append(formatSpellTemplate(format, value));
                     }
                     else
                     {
-                        runtime.append(formatSpellTemplate(targetTemplate, caster->name, spell->name, value));
+                        runtime.append(formatSpellTemplate(format, caster->name, spell->name, value));
                     }
-                    runtime.append("\r");
                 }
             }
             if (!ability115Target.empty())
             {
-                runtime.append(ability115Target);
-                runtime.append("\r");
+                runtime.append(ability115Target + "\r"); // one native prf("%s\r")
             }
             if (targetUser != casterUser)
             {
@@ -229,16 +230,15 @@ void display_spell_success(int casterUser, int targetUser, const SpellRecord *sp
             runtime.append("\r");
         }
         const std::string descriptor = get_damage_descriptor(value);
+        const std::string format = roomTemplate + "\r"; // one native prf
         if (alternateArguments)
         {
-            runtime.append(formatSpellTemplate(roomTemplate, renderedTarget, descriptor.c_str()));
+            runtime.append(formatSpellTemplate(format, renderedTarget, descriptor.c_str()));
         }
         else
         {
-            runtime.append(
-                formatSpellTemplate(roomTemplate, caster->name, spell->name, renderedTarget, descriptor.c_str()));
+            runtime.append(formatSpellTemplate(format, caster->name, spell->name, renderedTarget, descriptor.c_str()));
         }
-        runtime.append("\r");
         runtime.tell_room(caster->mapNumber, caster->roomNumber, casterUser, targetUser, 0, 1, 1, restorative ? 6 : 7);
     }
 }
@@ -296,25 +296,26 @@ void monster_display_spell_success(int targetUser, const SpellRecord &spell, con
         }
         if (!targetTemplate.empty())
         {
+            // One native prf: the format is the template with a CR appended (00425b84 sprintf "%s\r").
+            std::string format = targetTemplate + "\r";
             if (alternateArguments)
             {
                 // 00425b72: uppercase the format before interpolation. A
                 // leading %c therefore retains the supplied character's case.
-                uppercaseFirst(targetTemplate);
-                runtime.append(formatSpellTemplate(targetTemplate, value));
+                uppercaseFirst(format);
+                runtime.append(formatSpellTemplate(format, value));
             }
             else
             {
-                auto text = formatSpellTemplate(targetTemplate, caster.name, spell.name, value);
+                auto text = formatSpellTemplate(format, caster.name, spell.name, value);
                 uppercaseFirst(text);
                 runtime.append(text);
             }
-            runtime.append("\r");
         }
         if (!ability115Target.empty())
         {
-            runtime.append(ability115Target);
-            runtime.append("\r");
+            // One native prf("%s\r").
+            runtime.append(ability115Target + "\r");
         }
         runtime.prfPrompt(targetUser);
         runtime.tell_user(targetUser);
@@ -329,15 +330,16 @@ void monster_display_spell_success(int targetUser, const SpellRecord &spell, con
     if (!roomTemplate.empty())
     {
         const std::string descriptor = get_damage_descriptor(value);
+        // One native prf("%s", buffer): the format is the template with a CR appended.
+        const std::string format = roomTemplate + "\r";
         // 00425c25/00425dfa: both branches pass four strings. The alternate
         // branch supplies literal stars in slots three and four, no integer.
-        std::string text = alternateArguments ? formatSpellTemplate(roomTemplate, targetName ? targetName : "",
+        std::string text = alternateArguments ? formatSpellTemplate(format, targetName ? targetName : "",
                                                                     descriptor.c_str(), "*", "*")
-                                              : formatSpellTemplate(roomTemplate, caster.name, spell.name,
+                                              : formatSpellTemplate(format, caster.name, spell.name,
                                                                     targetName ? targetName : "", descriptor.c_str());
         uppercaseFirst(text);
         runtime.append(text);
-        runtime.append("\r");
     }
     runtime.tell_room(caster.mapNumber, caster.roomNumber, -1, targetUser, 0, 1, 1, 0xff);
 }
@@ -349,12 +351,8 @@ void displayCastFailure(int user, const SpellRecord *spell, CastSpellApplication
 {
     runtime.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
                    "\x1b[[\x1b[0;36m| \b \b \b \b]");
-    runtime.append("You attempt to cast ");
-    if (spell)
-    {
-        runtime.append(spell->name);
-    }
-    runtime.append(", but fail.\r");
+    // One prf("You attempt to cast %s, but fail.\r") in both add_cast_spell_to_user and add_cast_spell_to_monster.
+    runtime.append(std::string("You attempt to cast ") + (spell ? spell->name : "") + ", but fail.\r");
     runtime.prfPrompt(user);
     runtime.tell_user(user);
 }
@@ -628,12 +626,14 @@ bool monster_add_duration_spell_to_room(const SpellRecord *spell, std::int32_t b
             if (resistanceAbility != 0)
             {
                 const auto resistance = runtime.get_user_ability_value(resistanceAbility, -1, target, 0, nullptr);
-                value = ((100 - resistance) * baseValue) / 100;
+                // One-operand imul then cdq: the low 32 bits of the product, divided toward zero.
+                value = static_cast<std::int32_t>(static_cast<std::uint32_t>(100 - resistance) *
+                                                  static_cast<std::uint32_t>(baseValue)) /
+                        100;
             }
         }
 
-        const int result = monster_add_cast_spell_to_user(user, spellNumber, spell->durationAtCE, value, spell, caster,
-                                                          true, runtime, runtime);
+        const int result = runtime.addCastSpellToUser(user, spellNumber, spell->durationAtCE, value, spell, caster, true);
         if (result < 0)
         {
             if (!anyApplied)
@@ -671,23 +671,25 @@ void add_duration_spell_to_room(const SpellRecord *spell, std::int32_t baseValue
         }
         auto *target = targeting.get_player(targetUser);
         bool givesEvil = false;
-        if (!target || !is_valid_target(spell, caster, target, casterUser, targetUser, &givesEvil, targeting) ||
+        if (!target || !runtime.validTarget(spell, caster, target, casterUser, targetUser, &givesEvil) ||
             (target->flagsAt7C8 & 0x0010u) == 0)
         {
             continue;
         }
 
-        const auto modifier = get_spell_random_modifier(*spell, target, static_cast<UserAbilities &>(application));
-        const auto value = ((100 - modifier) * baseValue) / 100;
+        const auto modifier = runtime.spellRandomModifier(*spell, target);
+        // One-operand imul then cdq: the low 32 bits of the product, divided toward zero.
+        const auto value = static_cast<std::int32_t>(static_cast<std::uint32_t>(100 - modifier) *
+                                                     static_cast<std::uint32_t>(baseValue)) /
+                           100;
         if (runtime.debugSpellApplications(casterUser))
         {
-            targeting.append("Adding spell to ");
-            targeting.append(target->name);
-            targeting.append("\r");
+            // One prf("Adding spell to %s\r", name) in the DLL.
+            targeting.append(std::string("Adding spell to ") + target->name + '\r');
             targeting.tell_user(casterUser);
         }
-        add_cast_spell_to_user(targetUser, spell->number, spell->durationAtCE, value, spell, casterUser, caster, true,
-                               targeting, application);
+        runtime.addCastSpellToUser(targetUser, spell->number, spell->durationAtCE, value, spell, casterUser, caster,
+                                   true);
     }
 
     switch (spell->targetTypeAtCC)
@@ -714,7 +716,7 @@ void add_duration_spell_to_room(const SpellRecord *spell, std::int32_t baseValue
             continue;
         }
         bool ownedByOther = false;
-        if (!is_valid_monster_target(spell, caster, monsterNumber, &ownedByOther, targeting))
+        if (!runtime.validMonsterTarget(spell, caster, monsterNumber, &ownedByOther))
         {
             continue;
         }
@@ -748,13 +750,15 @@ void add_duration_spell_to_room(const SpellRecord *spell, std::int32_t baseValue
             }
             if (resistanceAbility != 0)
             {
-                const auto resistance = get_monster_ability_value(resistanceAbility, monsterNumber, nullptr, nullptr,
-                                                                  targeting, targeting, targeting);
-                value = ((100 - resistance) * baseValue) / 100;
+                const auto resistance = runtime.monsterAbilityValue(resistanceAbility, monsterNumber);
+                // One-operand imul then cdq: the low 32 bits of the product, divided toward zero.
+                value = static_cast<std::int32_t>(static_cast<std::uint32_t>(100 - resistance) *
+                                                  static_cast<std::uint32_t>(baseValue)) /
+                        100;
             }
         }
-        add_cast_spell_to_monster(monsterNumber, spell->number, spell->durationAtCE, value, spell, casterUser, caster,
-                                  targeting, application);
+        runtime.addCastSpellToMonster(monsterNumber, spell->number, spell->durationAtCE, value, spell, casterUser,
+                                      caster);
     }
 }
 
@@ -933,7 +937,8 @@ void apply_room_spell_ability_to_user(int user, PlayerRecord &player, const Spel
             break;
         }
         const auto factor = std::max<std::int32_t>(150 - static_cast<std::uint16_t>(player.magicResistanceCopy), 25);
-        value = (value * factor) / 100;
+        // IMUL's low DWORD is sign-extended by CDQ before the signed /100.
+        value = signed32(static_cast<std::uint32_t>(value) * static_cast<std::uint32_t>(factor)) / 100;
         player.healthAtB0 = subtract16(player.healthAtB0, value);
         displayImmediate = true;
         knockDownIfCrossed();
@@ -962,7 +967,8 @@ void apply_room_spell_ability_to_user(int user, PlayerRecord &player, const Spel
         break;
 
     case 19:
-        if (!standardTarget() || runtime.get_user_ability_value(0x15, -1, &player, 0, nullptr) != 0)
+        // 00475165 asks user_has_ability (0043d570), not the value getter.
+        if (!standardTarget() || runtime.userHasAbility(0x15, -1, &player))
         {
             break;
         }
@@ -1130,9 +1136,8 @@ void apply_room_spell_ability_to_user(int user, PlayerRecord &player, const Spel
                 std::int32_t removedUses = 0;
                 if (runtime.removeInventoryItem(user, item->number, removedUses))
                 {
-                    runtime.append("Your ");
-                    runtime.append(item->name);
-                    runtime.append(" has been shattered!\r");
+                    // One prf("Your %s has been shattered!\r", name) in the DLL.
+                    runtime.append(std::string("Your ") + item->name + " has been shattered!\r");
                     runtime.prfPrompt(user);
                     runtime.tell_user(user);
                 }
@@ -1262,12 +1267,12 @@ void room_cast_on_user(int user, std::uint16_t spellNumber, RoomCastRuntime &run
             return;
         }
     }
-    if (worn_item_has_ability(player, spellNumber, runtime))
+    if (runtime.wornItemHasAbility(player, spellNumber))
     {
         return;
     }
 
-    const auto modifier = get_spell_random_modifier(*spell, player, runtime);
+    const auto modifier = runtime.spellRandomModifier(*spell, player);
     auto minimum = static_cast<std::int32_t>(spell->minimumValueAtC0);
     const auto maximum = static_cast<std::int32_t>(spell->maximumValueAtC2);
     if (maximum < minimum)
@@ -1296,7 +1301,7 @@ void room_cast_on_user(int user, std::uint16_t spellNumber, RoomCastRuntime &run
         {
             runtime.traceRoomAbility(user, ability, value);
         }
-        apply_room_spell_ability_to_user(user, *player, *spell, slot, value, runtime);
+        runtime.applyRoomSpellAbility(user, *player, *spell, slot, value);
         // TODO: fix (native behavior): the DLL trusts this cache reload and
         // dereferences the result on the next occupied slot without checking
         // for a missing spell record.
@@ -1319,6 +1324,24 @@ void room_cast_on_user(int user, std::uint16_t spellNumber, RoomCastRuntime &run
 // 00475949. Room-origin monster spells use a shared "ability applied" byte
 // across the ten ability slots. Ordinary duration abilities copy the spell to
 // every empty monster slot, matching the two complete native five-slot scans.
+std::int32_t RoomMonsterCastRuntime::monsterAbilityValue(std::uint32_t ability, const MonsterRecord &monster,
+                                                         const KnownMonsterRecord *known)
+{
+    return get_monster_ability_value(ability, 0, &monster, known, *this, *this, *this);
+}
+
+bool RoomMonsterCastRuntime::monsterHasAbility(std::uint32_t ability, const MonsterRecord &monster,
+                                               const KnownMonsterRecord *known)
+{
+    return monster_has_ability(ability, 0, monster, known, *this, *this, *this);
+}
+
+int RoomMonsterCastRuntime::addCastSpellToMonster(std::uint32_t monsterNumber, std::uint32_t spellNumber,
+                                                  std::int32_t rounds, std::int32_t value, const SpellRecord *spell)
+{
+    return add_cast_spell_to_monster(monsterNumber, spellNumber, rounds, value, spell, 0, nullptr, *this, *this);
+}
+
 void room_cast_on_monster(std::uint32_t monsterNumber, std::uint16_t spellNumber, RoomMonsterCastRuntime &runtime)
 {
     const auto *spell = runtime.get_spell_data(spellNumber);
@@ -1333,10 +1356,8 @@ void room_cast_on_monster(std::uint32_t monsterNumber, std::uint16_t spellNumber
         return;
     }
 
-    const auto abilityValue = [&](std::uint32_t ability)
-    { return get_monster_ability_value(ability, 0, monster, known, runtime, runtime, runtime); };
-    const auto hasAbility = [&](std::uint32_t ability)
-    { return monster_has_ability(ability, 0, *monster, known, runtime, runtime, runtime); };
+    const auto abilityValue = [&](std::uint32_t ability) { return runtime.monsterAbilityValue(ability, *monster, known); };
+    const auto hasAbility = [&](std::uint32_t ability) { return runtime.monsterHasAbility(ability, *monster, known); };
 
     std::int32_t charmResistance = 0;
     for (const auto ability : spell->abilityIds)
@@ -1598,8 +1619,7 @@ void room_cast_on_monster(std::uint32_t monsterNumber, std::uint16_t spellNumber
             }
             if (!runtime.roomMonsterAbilityApplied())
             {
-                add_cast_spell_to_monster(monsterNumber, spell->number, spell->durationAtCE, value, spell, 0, nullptr,
-                                          runtime, runtime);
+                runtime.addCastSpellToMonster(monsterNumber, spell->number, spell->durationAtCE, value, spell);
             }
             markApplied();
             break;
@@ -1891,7 +1911,9 @@ void perform_routine_spell_monster_upkeep(MonsterRecord *monster, const SpellRec
 std::uint32_t use_item_target(const ItemRecord *sourceItem, int user, std::uint32_t targetItem, ItemRecords &items,
                               UseItemTargetRuntime &runtime)
 {
-    if (!sourceItem || !items.get_item_data(targetItem))
+    // The DLL looks up the target item before it tests the source pointer.
+    const auto *target = items.get_item_data(targetItem);
+    if (!sourceItem || !target)
     {
         return 0;
     }
@@ -1926,7 +1948,9 @@ std::uint32_t use_item_target(const ItemRecord *sourceItem, int user, std::uint3
 bool use_monster_target(const ItemRecord *sourceItem, int user, std::uint32_t monsterNumber, std::int32_t actionType,
                         UseMonsterTargetRuntime &runtime)
 {
-    if (!sourceItem || !runtime.get_monster_data(monsterNumber))
+    // The DLL looks the monster up before it tests the item pointer.
+    const bool monsterPresent = runtime.get_monster_data(monsterNumber) != nullptr;
+    if (!monsterPresent || !sourceItem)
     {
         return false;
     }
@@ -2075,8 +2099,9 @@ std::uint8_t use_player_target(const ItemRecord *sourceItem, int user, int targe
                 {
                     runtime.clrprf();
                 }
+                // A failed allocation is not freed here (unlike use_monster_target).
+                runtime.freeSpell(spell);
             }
-            runtime.freeSpell(spell);
             break;
         }
         case 54:

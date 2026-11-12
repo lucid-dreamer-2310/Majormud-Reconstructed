@@ -34,11 +34,19 @@ void equip_apply_item_abilities(int user, PlayerRecord *player, const ItemRecord
                                 EquipmentAbilitySpellCallbacks *callbacks = nullptr);
 void unequip_apply_item_abilities(int user, PlayerRecord *player, const ItemRecord *item,
                                   EquipmentAbilitySpellCallbacks *callbacks = nullptr);
+// Named original child-call boundary (user_can_use) for controlled root comparisons; production callers pass null
+// and reach user_can_use directly.
+class WornItemEligibility
+{
+    public:
+        virtual ~WornItemEligibility() = default;
+        virtual bool userCanUse(const PlayerRecord &player, const ItemRecord &item) = 0;
+};
 // Requires a valid player. Missing initial item lookups clear the slot;
 // missing repeat lookups are an invalid backend state (the DLL dereferences).
 void update_allowed_worn_items(PlayerRecord &player, int user, PlayerRecords &players, SpellRecords &spells,
                                RaceRecords &races, ClassRecords &classes, ItemRecords &items, EquipmentUseState &state,
-                               BufferedGameOutput &output);
+                               BufferedGameOutput &output, WornItemEligibility *eligibility = nullptr);
 
 class WearArmourRuntime : public RoomBroadcast, public PlayerRecords, public ItemRecords
 {

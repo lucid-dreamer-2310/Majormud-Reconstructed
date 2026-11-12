@@ -17,6 +17,29 @@ namespace
 constexpr auto clearWhite = "\x1b[[\x1b[0;37;40m| \b \b \b \b \b]";
 constexpr auto brightRed = "\x1b[[\x1b[1;31;40m| \b \b \b \b \b]";
 
+// The DLL's imported _atol: optional white space and sign, decimal digits accumulated in the low DWORD without
+// saturation (std::strtol would clamp an oversized number).
+std::int32_t importedAtol(const char *source)
+{
+    auto *cursor = reinterpret_cast<const unsigned char *>(source);
+    while ((*cursor >= 9 && *cursor <= 13) || *cursor == ' ')
+    {
+        ++cursor;
+    }
+    const bool negative = *cursor == '-';
+    if (*cursor == '+' || *cursor == '-')
+    {
+        ++cursor;
+    }
+    std::uint32_t bits = 0;
+    while (*cursor >= '0' && *cursor <= '9')
+    {
+        bits = bits * 10u + static_cast<std::uint32_t>(*cursor - '0');
+        ++cursor;
+    }
+    return static_cast<std::int32_t>(negative ? 0u - bits : bits);
+}
+
 std::string cleanAddonCommand(char *text)
 {
     // WGSERVER rmvwht compacts every isspace byte before the DLL copies it.
@@ -78,7 +101,7 @@ void load_addon_command_map(AddonCommandMap &map, const char *path,
         }
         try
         {
-            const auto number = static_cast<std::int32_t>(std::strtol(line, nullptr, 10));
+            const auto number = importedAtol(line);
             auto *colon = std::strchr(line, ':');
             if (!colon)
             {
@@ -399,7 +422,7 @@ void deposit_gangleaders_account(ShopRecord *shop, std::uint32_t copper, Bankboo
     const char *accountBegin = shop->gangLeaderAccountAt128;
     const auto *accountEnd = std::find(accountBegin, accountBegin + sizeof shop->gangLeaderAccountAt128, '\0');
     const std::string account(accountBegin, accountEnd);
-    auto *book = bankbooks ? bankbooks->get_bankbook_data(account.c_str(), 8) : nullptr;
+    auto *book = runtime.getGangLeaderBankbook(bankbooks, account.c_str());
     if (book)
     {
         const auto previous = book->cash;
@@ -408,42 +431,34 @@ void deposit_gangleaders_account(ShopRecord *shop, std::uint32_t copper, Bankboo
         {
             book->cash = updated;
             book->dirty = 1;
-            if (runtime.runtimeState(user) != 0)
+            if (runtime.diagnosticMode(user) != 0)
             {
                 runtime.append(clearWhite);
-                runtime.append("GANGSHOP DEPOSIT : ");
-                runtime.append(account);
-                runtime.append(" : ");
-                runtime.append(std::to_string(copper));
-                runtime.append(" copper farthings.\r");
+                runtime.append("GANGSHOP DEPOSIT : " + account + " : " + std::to_string(copper) +
+                               " copper farthings.\r");
                 runtime.tell_user(user);
                 runtime.clrprf();
             }
         }
-        else if (runtime.runtimeState(user) != 0)
+        else if (runtime.diagnosticMode(user) != 0)
         {
             runtime.append(brightRed);
-            runtime.append("Account balance for ");
-            runtime.append(account);
-            runtime.append(" at or near maximum. BALANCE ");
-            runtime.append(std::to_string(previous));
-            runtime.append("\r");
+            runtime.append("Account balance for " + account + " at or near maximum. BALANCE " +
+                           std::to_string(previous) + "\r");
             runtime.tell_user(user);
         }
     }
-    else if (runtime.runtimeState(user) != 0)
+    else if (runtime.diagnosticMode(user) != 0)
     {
         runtime.append(brightRed);
-        runtime.append("No bankbook found for ");
-        runtime.append(account);
-        runtime.append(". Purchase deposit failed!\r");
+        runtime.append("No bankbook found for " + account + ". Purchase deposit failed!\r");
         runtime.tell_user(user);
     }
 
     runtime.savePlayer(user);
     if (bankbooks)
     {
-        bankbooks->save_all_bankbooks();
+        runtime.saveAllBankbooks(*bankbooks);
     }
     else
     {

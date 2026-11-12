@@ -151,7 +151,7 @@ void ljngame_huprou(int user, AutocombatState &combat, const HangupSettings &set
 
     if (player && player->bbsName[0] != '\0' && player->effectiveStrength != 5 && (player->flagsAt700 & 0x2000u) != 0)
     {
-        cleanup_when_user_leaves(user, runtime, runtime);
+        runtime.cleanupWhenUserLeaves(user);
         runtime.savePlayer(user);
         runtime.clearPlayer(user);
         runtime.rebuildActiveUserOrder();

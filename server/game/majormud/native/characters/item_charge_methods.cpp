@@ -1,5 +1,7 @@
 #include "item_charge_methods.hpp"
 
+#include <string>
+
 namespace wccmmud
 {
 namespace
@@ -13,9 +15,8 @@ void display_consumed_item(int user, const PlayerRecord &player, const ItemRecor
 {
     if (item.destructionMessageAt418 == 0)
     {
-        runtime.append("It's uses gone, ");
-        runtime.append(item.name);
-        runtime.append(" disappears from your inventory!\r");
+        // One native prf.
+        runtime.append(std::string("It's uses gone, ") + item.name + " disappears from your inventory!\r");
         runtime.tell_user(user);
         return;
     }
@@ -92,7 +93,7 @@ bool deduct_item_charge(int user, ItemRecord *item, std::int32_t &uses, ItemReco
             const auto light = get_item_ability_value(0x36, 0, item, items);
             player->lightAtCC = static_cast<std::int16_t>(player->lightAtCC - light);
         }
-        remove_logical_from_user(item, player->bbsName, database, runtime);
+        runtime.removeLogicalFromUser(item, player->bbsName, database);
         display_consumed_item(user, *player, *item, messages, runtime);
         return true;
     }
@@ -113,7 +114,7 @@ bool deduct_item_charge(int user, ItemRecord *item, std::int32_t &uses, ItemReco
         player->carriedItemWeight = static_cast<std::uint16_t>(player->carriedItemWeight - item->weightAt2F2);
         player->keyItems[slot] = 0;
         remove_worn_copies(user, *player, *item);
-        remove_logical_from_user(item, player->bbsName, database, runtime);
+        runtime.removeLogicalFromUser(item, player->bbsName, database);
         display_consumed_item(user, *player, *item, messages, runtime);
         return true;
     }
@@ -124,6 +125,15 @@ bool deduct_item_charge(int user, ItemRecord *item, std::int32_t &uses, ItemReco
 bool consume_spell_material_component(PlayerRecord &player, int user, const SpellRecord &spell,
                                       std::uint32_t requiredItem, ItemRecords &items, MessageCache &messages,
                                       RecordDatabase &database, SpellComponentRuntime &runtime)
+{
+    return consume_spell_material_component(
+        player, user, spell, requiredItem, items, runtime, [&](int target, ItemRecord *item, std::int32_t &uses)
+        { deduct_item_charge(target, item, uses, items, messages, database, runtime); });
+}
+
+bool consume_spell_material_component(PlayerRecord &player, int user, const SpellRecord &spell,
+                                      std::uint32_t requiredItem, ItemRecords &items, SpellComponentRuntime &runtime,
+                                      const MaterialChargeDeduction &deductCharge)
 {
     for (std::size_t slot = 0; slot < 100; ++slot)
     {
@@ -143,7 +153,7 @@ bool consume_spell_material_component(PlayerRecord &player, int user, const Spel
         {
             continue;
         }
-        deduct_item_charge(user, item, uses, items, messages, database, runtime);
+        deductCharge(user, item, uses);
         return true;
     }
 
@@ -155,10 +165,7 @@ bool consume_spell_material_component(PlayerRecord &player, int user, const Spel
     runtime.prfPrompt(user);
     runtime.tell_user(user);
     runtime.append(redHeader);
-    runtime.append(player.name);
-    runtime.append(" attempted to cast ");
-    runtime.append(spell.name);
-    runtime.append(", but failed.\r");
+    runtime.append(std::string(player.name) + " attempted to cast " + spell.name + ", but failed.\r");
     runtime.tell_room(player.mapNumber, player.roomNumber, user, -1, 10, 1, 1, 0xff);
     return false;
 }

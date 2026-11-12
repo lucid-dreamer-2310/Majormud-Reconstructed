@@ -247,12 +247,9 @@ void appendHeader(const PlayerRecord &player, UserDescriptionRuntime &runtime)
 {
     const auto first = boundedText(player.characterName.first, sizeof player.characterName.first);
     const auto last = boundedText(player.characterName.last, sizeof player.characterName.last);
+    // prf("%s%s %s%s", "[ ", first, last, last[0] ? " ]" : "]") and prf(" (%s)", gang): one prf each.
     runtime.append(kCyanHeading);
-    runtime.append("[ ");
-    runtime.append(first);
-    runtime.append(" ");
-    runtime.append(last);
-    runtime.append(last.empty() ? "]" : " ]");
+    runtime.append(formatNative("%s%s %s%s", "[ ", first.c_str(), last.c_str(), last.empty() ? "]" : " ]"));
     if (player.editedAt6FC != 0)
     {
         runtime.append(kRedText);
@@ -261,9 +258,7 @@ void appendHeader(const PlayerRecord &player, UserDescriptionRuntime &runtime)
     runtime.append(kWhiteText);
     if (player.gangNameAt6C8[0] != '\0')
     {
-        runtime.append(" (");
-        runtime.append(boundedText(player.gangNameAt6C8, sizeof player.gangNameAt6C8));
-        runtime.append(")");
+        runtime.append(formatNative(" (%s)", boundedText(player.gangNameAt6C8, sizeof player.gangNameAt6C8).c_str()));
     }
 }
 
@@ -300,7 +295,7 @@ void display_user_desc(int describedUser, MessageCache &messages, TextBlockTable
     if (customDescription != 0)
     {
         runtime.append("\r");
-        (void)display_LONG_text(static_cast<std::uint32_t>(customDescription), nullptr, textBlocks, runtime);
+        runtime.displayLongText(static_cast<std::uint32_t>(customDescription), textBlocks);
         return;
     }
 
@@ -316,8 +311,9 @@ void display_user_desc(int describedUser, MessageCache &messages, TextBlockTable
     runtime.append(formatNative("\r%s is a %s, %s ", firstName.c_str(),
                                 healthDescription(player->effectiveHealth).c_str(),
                                 strengthDescription(player->effectiveStrength).c_str()));
-    const auto race = runtime.raceName(player->raceId);
+    // The arguments are pushed right to left: the class name is looked up before the race name.
     const auto profession = runtime.className(player->classId);
+    const auto race = runtime.raceName(player->raceId);
     runtime.append(formatNative("%s %s with ", race.c_str(), profession.c_str()));
     runtime.append(formatNative("%s%s hair and %s eyes.  ", hair.c_str(), hairColour.c_str(),
                                 eyeColor(player->eyeColorAt6DF).c_str()));
@@ -433,6 +429,11 @@ void display_user_desc(int describedUser, MessageCache &messages, TextBlockTable
     }
     runtime.append("\r");
     runtime.tell_user(viewingUser);
+}
+
+void UserDescriptionRuntime::displayLongText(std::uint32_t blockNumber, TextBlockTable &textBlocks)
+{
+    (void)display_LONG_text(blockNumber, nullptr, textBlocks, *this);
 }
 
 } // namespace wccmmud

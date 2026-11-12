@@ -147,14 +147,22 @@ void display_top_gangs(int requested, GangCache &gangs, GangDisplayRuntime &runt
 void display_online_gang_members(const char *gangName, int viewingUser, GangCache &gangs, TextPrimitives &text,
                                  OnlineGangDisplayRuntime &runtime)
 {
-    auto *gang = gangName ? gangs.get_gang_data(gangName) : nullptr;
+    display_online_gang_members(
+        gangName, viewingUser, [&](const char *name) { return gangs.get_gang_data(name); }, text, runtime);
+}
+
+void display_online_gang_members(const char *gangName, int viewingUser,
+                                 const std::function<GangRecord *(const char *)> &lookup, TextPrimitives &text,
+                                 OnlineGangDisplayRuntime &runtime)
+{
+    // The name pointer reaches the lookup unchecked, as it reaches get_gang_data natively.
+    auto *gang = lookup(gangName);
     if (!gang)
     {
         return;
     }
 
-    runtime.append(bounded(gang->displayName, sizeof gang->displayName));
-    runtime.append(" members (online)\r");
+    runtime.append(bounded(gang->displayName, sizeof gang->displayName) + " members (online)\r");
     runtime.tell_user(viewingUser);
 
     const int leaderUser = runtime.getUserNumber(gang->leader, true);
@@ -165,13 +173,11 @@ void display_online_gang_members(const char *gangName, int viewingUser, GangCach
         {
             leaderName = bounded(leader->name, 11) + " " + bounded(leader->name + 11, 19);
         }
-        runtime.append(left_field(leaderName, 29));
-        runtime.append("  [Leader]\r");
+        runtime.append(left_field(leaderName, 29) + "  [Leader]\r");
     }
     else
     {
-        runtime.append(left_field(leaderName, 29));
-        runtime.append("  [Leader - Offline]\r");
+        runtime.append(left_field(leaderName, 29) + "  [Leader - Offline]\r");
     }
     runtime.tell_user(viewingUser);
 
@@ -189,8 +195,8 @@ void display_online_gang_members(const char *gangName, int viewingUser, GangCach
             {
                 continue;
             }
-            runtime.append(left_field(bounded(player->name, 11) + " " + bounded(player->name + 11, 19), 29));
-            runtime.append(lieutenants ? "  [Lieutenant]\r" : "\r");
+            runtime.append(left_field(bounded(player->name, 11) + " " + bounded(player->name + 11, 19), 29) +
+                           (lieutenants ? "  [Lieutenant]\r" : "\r"));
             runtime.tell_user(viewingUser);
         }
     };
@@ -642,6 +648,13 @@ void join_gang(int user, const char *gangName, PlayerRecords &players, GangCache
 bool remove_offline_user_from_gang(char *playerName, const char *gangName, OfflineGangPlayerStore &players,
                                    GangCache &gangs, TextPrimitives &text)
 {
+    return remove_offline_user_from_gang(
+        playerName, gangName, players, [&](const char *name) { return gangs.get_gang_data(name); }, text);
+}
+
+bool remove_offline_user_from_gang(char *playerName, const char *gangName, OfflineGangPlayerStore &players,
+                                   const std::function<GangRecord *(const char *)> &lookup, TextPrimitives &text)
+{
     if (!playerName || !gangName)
     {
         return false;
@@ -673,7 +686,7 @@ bool remove_offline_user_from_gang(char *playerName, const char *gangName, Offli
         return false;
     }
 
-    auto *gang = gangs.get_gang_data(player.gangNameAt6C8);
+    auto *gang = lookup(player.gangNameAt6C8);
     if (!gang)
     {
         return false;

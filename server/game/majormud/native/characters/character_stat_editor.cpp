@@ -29,25 +29,27 @@ void addStatFields(std::string &data, std::string_view suffix, const CharacterSt
 
 void appendLegacyInstructions(const CharacterStatForm &form, BufferedGameOutput &output)
 {
+    // The chart is five prfs.
     output.append("\r\n     M A J O R   M U D\r\n\r\n"
                   "     Character Generator\r\n\r\n"
-                  "+-    Point Cost Chart    -+\r\n"
-                  "|                          |\r\n"
+                  "+-    Point Cost Chart    -+\r\n");
+    output.append("|                          |\r\n"
                   "| 1st 10 points: 1 CP each |\r\n"
-                  "| 2nd 10 points: 2 CP each |\r\n"
-                  "| 3rd 10 points: 3 CP each |\r\n"
+                  "| 2nd 10 points: 2 CP each |\r\n");
+    output.append("| 3rd 10 points: 3 CP each |\r\n"
                   "|     ... and so on ...    |\r\n"
-                  "|                          |\r\n"
-                  "| +10 to base stat:  10 CP |\r\n"
+                  "|                          |\r\n");
+    output.append("| +10 to base stat:  10 CP |\r\n"
                   "| +20 to base stat:  30 CP |\r\n"
-                  "| +30 to base stat:  60 CP |\r\n"
-                  "| +40 to base stat: 100 CP |\r\n"
+                  "| +30 to base stat:  60 CP |\r\n");
+    output.append("| +40 to base stat: 100 CP |\r\n"
                   "| +50 to base stat: 150 CP |\r\n"
                   "+-    ... and so on ...   -+\r\n\r\n");
     for (const auto &stat : form.stats)
     {
-        output.append(std::string(stat.label) + " " + std::to_string(stat.minimum) + " - " +
-                      std::to_string(stat.maximum) + "\r\n");
+        // (sic) 00404ba5..00404c44 pass minimum, '\0', maximum, '\0' to "%d - %d": the second number printed is the
+        // '\0', so every line reads "minimum - 0".
+        output.append(std::string(stat.label) + " " + std::to_string(stat.minimum) + " - 0\r\n");
     }
     output.append("\r\nYou have " + std::to_string(form.availablePoints) + " CP to distribute.\r\n");
 }
@@ -181,10 +183,12 @@ void reportGameFull(int user, NameValidationState &state, CharacterStatDoneRunti
     runtime.setHostSubstate(user, 0x38);
 }
 
-void announceRealmEntry(int user, const PlayerRecord &player, CharacterStatDoneRuntime &runtime)
+// The name comes from FUN_00416c89, which fetches the player record again.
+void announceRealmEntry(int user, const PlayerRecord &, CharacterStatDoneRuntime &runtime)
 {
     runtime.append(erasePrompt);
-    runtime.append(std::string(player.name) + " just entered the Realm.\r");
+    const auto *named = runtime.get_player(user);
+    runtime.append(std::string(named ? named->name : "(null)") + " just entered the Realm.\r");
     runtime.tellGame(user, 1, 1, 0xff);
 }
 
@@ -316,10 +320,18 @@ void edit_character_stats(bool creating, CharacterStatEditorRuntime &runtime)
     runtime.tell_user(user);
     if (expanded)
     {
-        runtime.showCharacterPointStatus();
+        // 00404dad: the total CP minus the CP left, as a signed int, is the points already used.
+        const auto used = static_cast<std::int32_t>(static_cast<std::int16_t>(player->characterPointsAt6FA)) -
+                          static_cast<std::int32_t>(static_cast<std::int16_t>(player->characterPointsAt6E2));
+        runtime.showCharacterPointStatus(*player, static_cast<std::uint32_t>(used));
     }
     runtime.restoreMessageBank();
     runtime.stopPolling(user);
+}
+
+void CharacterStatValidationRuntime::showRemainingCharacterPoints(const PlayerRecord &player, std::uint32_t pointsUsed)
+{
+    display_remaining_character_points(player, pointsUsed, displayCapabilities(), *this);
 }
 
 std::int32_t validate_character_stat_field(int field, char *text, CharacterStatValidationRuntime &runtime)
@@ -390,7 +402,7 @@ std::int32_t validate_character_stat_field(int field, char *text, CharacterStatV
                 runtime.setFormError("You must enter a last name!");
                 return fieldRejected;
             }
-            display_remaining_character_points(*player, pointsUsed, runtime.displayCapabilities(), runtime);
+            runtime.showRemainingCharacterPoints(*player, pointsUsed);
             return runtime.validateAdditionalField(field, text);
         }
 
@@ -415,10 +427,10 @@ std::int32_t validate_character_stat_field(int field, char *text, CharacterStatV
                 runtime.setFormError("You must enter a last name!");
                 return fieldRejected;
             }
-            display_remaining_character_points(*player, pointsUsed, runtime.displayCapabilities(), runtime);
+            runtime.showRemainingCharacterPoints(*player, pointsUsed);
             return runtime.validateAdditionalField(field, text);
         }
-        display_remaining_character_points(*player, pointsUsed, runtime.displayCapabilities(), runtime);
+        runtime.showRemainingCharacterPoints(*player, pointsUsed);
         return runtime.validateAdditionalField(field, text);
     }
 
@@ -453,7 +465,7 @@ std::int32_t validate_character_stat_field(int field, char *text, CharacterStatV
         return fieldRejected;
     }
 
-    display_remaining_character_points(*player, pointsUsed, runtime.displayCapabilities(), runtime);
+    runtime.showRemainingCharacterPoints(*player, pointsUsed);
     return runtime.validateAdditionalField(field, text);
 }
 

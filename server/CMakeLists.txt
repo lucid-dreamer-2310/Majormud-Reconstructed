@@ -32,10 +32,11 @@ endforeach()
 # session routing and converted game-data state while linking recovered native routines
 # from wccmmud_readable, including prompt, status, secondary stats, and combat.
 add_library(wccmmud_runtime SHARED
-    game/majormud/runtime/character_stat_screen.cpp
     game/majormud/runtime/character_stat_validation.cpp
     game/majormud/runtime/dat_store.cpp
+    game/majormud/runtime/fsd_form.cpp
     game/majormud/runtime/sqlite_record_reader.cpp
+    game/majormud/runtime/stat_editor_form.cpp
     game/majormud/runtime/update_logical_source.cpp
     game/majormud/runtime/startup_update_session.cpp
     game/majormud/runtime/game_runtime.cpp

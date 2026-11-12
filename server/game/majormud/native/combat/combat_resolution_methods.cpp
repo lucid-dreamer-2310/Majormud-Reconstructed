@@ -33,6 +33,8 @@ constexpr auto kCyanCombatPrefix = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]\x1b[[\x1b
 constexpr auto kNeutralPrefix = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]";
 constexpr auto kCombatEngagedPrefix = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
                                       "\x1b[[\x1b[0;33m| \b \b \b \b]";
+// The second half of kCombatEngagedPrefix; the backstab engagement prints it as its own prf.
+constexpr auto kCombatEngagedColour = "\x1b[[\x1b[0;33m| \b \b \b \b]";
 constexpr auto kBrightRedPrompt = "\x1b[[\x1b[1;31;40m| \b \b \b \b \b]";
 constexpr auto kDiagnosticAttackerStyle = "\x1b[[\x1b[1m| \b \b \b]\x1b[[\x1b[31m| \b \b \b]";
 constexpr auto kDiagnosticDefenderStyle = "\x1b[[\x1b[33m| \b \b \b]";
@@ -129,7 +131,7 @@ void appendRoomCombatMessage(const char *prefix, const char *format, const std::
 void applyRetaliatoryDamage(MonsterRecord &attacker, const MonsterRecord &defender,
                             MonsterCombatResolutionRuntime &runtime)
 {
-    const auto ability = get_monster_ability_value(0x48, 0, &defender, nullptr, runtime, runtime, runtime);
+    const auto ability = runtime.monsterAbilityValue(0x48, defender);
     if (ability == 0)
     {
         return;
@@ -199,9 +201,7 @@ void recoverFromDaze(PlayerRecord &player, int user, PlayerCombatResolutionRunti
     runtime.append("Slightly dazed you get back onto your feet.\r");
     runtime.tell_user(user);
     runtime.append(kCombatEngagedPrefix);
-    runtime.append("Slightly dazed ");
-    runtime.append(boundedText(player.name, sizeof player.name));
-    runtime.append(" rises from the floor.\r");
+    runtime.append(formatNative("Slightly dazed %s rises from the floor.\r", boundedText(player.name, sizeof player.name).c_str()));
     runtime.tell_room(player.mapNumber, player.roomNumber, user, -1, 0, 1, 1, 0xff);
 }
 
@@ -352,7 +352,7 @@ void releaseMonsterFromMatchingEnslavement(MonsterRecord &monster, UserMonsterCo
             {
                 continue;
             }
-            perform_spell_termination_monster_upkeep(&monster, spell, monster.activeSpellValues[slot]);
+            runtime.terminateMonsterSpell(monster, *spell, monster.activeSpellValues[slot]);
             monster.dirty = 1;
             monster.activeSpells[slot] = 0;
             monster.activeSpellValues[slot] = 0;
@@ -371,12 +371,14 @@ void stampRoomKill(RoomRecord &room, std::uint16_t cycleStartMinutes, MonsterDea
     room.dirty = 1;
 }
 
+// One native prf per currency line. The DLL formats the amount with _l2as,
+// which prints a signed long with thousands separators.
 void appendCurrencyDrop(std::uint32_t amount, std::string_view currency, MonsterDeathRuntime &runtime)
 {
-    runtime.append(format_unsigned_with_commas(amount));
-    runtime.append(" ");
-    runtime.append(currency);
-    runtime.append(" drop to the ground.\r");
+    const std::string digits = static_cast<std::int32_t>(amount) < 0
+                                   ? "-" + format_unsigned_with_commas(0u - amount)
+                                   : format_unsigned_with_commas(amount);
+    runtime.append(digits + " " + std::string(currency) + " drop to the ground.\r");
 }
 
 } // namespace
@@ -493,8 +495,7 @@ bool check_kill_monster(MonsterRecord *monster, int killerUser, std::uint16_t cy
             if (auto *message = messages.get_message_data(known->deathMessageAtBC))
             {
                 runtime.append(kNeutralPrefix);
-                runtime.append(message_line(*message, 3));
-                runtime.append("\r");
+                runtime.append(std::string(message_line(*message, 3)) + "\r");
                 runtime.tell_room(monster->mapNumber, monster->roomNumber, -1, -1, 0, 1, 1, 0xff);
             }
         }
@@ -531,6 +532,32 @@ bool check_kill_monster(MonsterRecord *monster, int killerUser, std::uint16_t cy
     return true;
 }
 
+bool MonsterCombatResolutionRuntime::monsterHasAbility(std::uint32_t ability, const MonsterRecord &monster,
+                                                       const KnownMonsterRecord *known)
+{
+    return monster_has_ability(ability, 0, monster, known, *this, *this, *this);
+}
+
+std::int32_t MonsterCombatResolutionRuntime::monsterAbilityValue(std::uint32_t ability, const MonsterRecord &monster)
+{
+    return get_monster_ability_value(ability, 0, &monster, nullptr, *this, *this, *this);
+}
+
+bool MonsterCombatResolutionRuntime::moveMonsterToFighter(const MonsterRecord *monster, FighterView *fighter,
+                                                          std::int32_t attackIndex, std::int8_t requestedMode,
+                                                          const AttackCommandState &attackState,
+                                                          std::int32_t ratingPenalty, MessageCache &messages)
+{
+    return move_monster_to_fighter(monster, fighter, attackIndex, requestedMode, attackState, ratingPenalty, *this,
+                                   *this, *this, messages);
+}
+
+AttackResult *MonsterCombatResolutionRuntime::calculateAttack(FighterView *attacker, const FighterView *defender,
+                                                              const AutocombatState &state, AttackResult &result)
+{
+    return calculate_attack(attacker, defender, state, result, *this);
+}
+
 // 0042f6ae. Resolve the first attack profile of one active monster against
 // another, including energy use, damage, retaliation, death and room output.
 int attack_monster_monster(std::uint32_t attackerNumber, std::uint32_t defenderNumber, AttackCommandState &attackState,
@@ -549,7 +576,7 @@ int attack_monster_monster(std::uint32_t attackerNumber, std::uint32_t defenderN
     }
 
     const auto *known = runtime.get_known_monster_data(attacker->templateId);
-    if (!known || monster_has_ability(0x3c, 0, *attacker, known, runtime, runtime, runtime))
+    if (!known || runtime.monsterHasAbility(0x3c, *attacker, known))
     {
         return 0;
     }
@@ -560,17 +587,16 @@ int attack_monster_monster(std::uint32_t attackerNumber, std::uint32_t defenderN
 
     FighterView attackingFighter{};
     FighterView defendingFighter{};
-    if (!move_monster_to_fighter(attacker, &attackingFighter, 0,
-                                 static_cast<std::int8_t>(monster_fighter_alignment_mode(*known)), attackState,
-                                 ratingPenalty, runtime, runtime, runtime, messages) ||
-        !move_monster_to_fighter(defender, &defendingFighter, 0, -1, attackState, ratingPenalty, runtime, runtime,
-                                 runtime, messages))
+    if (!runtime.moveMonsterToFighter(attacker, &attackingFighter, 0,
+                                      static_cast<std::int8_t>(monster_fighter_alignment_mode(*known)), attackState,
+                                      ratingPenalty, messages) ||
+        !runtime.moveMonsterToFighter(defender, &defendingFighter, 0, -1, attackState, ratingPenalty, messages))
     {
         return 0;
     }
 
     AttackResult result{};
-    auto *resolved = calculate_attack(&attackingFighter, &defendingFighter, autocombat, result, runtime);
+    auto *resolved = runtime.calculateAttack(&attackingFighter, &defendingFighter, autocombat, result);
     if (!resolved || static_cast<std::uint32_t>(resolved->attackerValueAt14) > attacker->energyAt16)
     {
         return 0;
@@ -627,6 +653,66 @@ int attack_monster_monster(std::uint32_t attackerNumber, std::uint32_t defenderN
     return resolved->outcome;
 }
 
+bool PlayerCombatResolutionRuntime::hostileTargetAllowed(const PlayerRecord &attacker, const PlayerRecord &defender,
+                                                         int attackerUser, int defenderUser,
+                                                         const PlayerCombatResolutionSettings &settings)
+{
+    return hostile_player_target_allowed(attacker, defender, attackerUser, defenderUser,
+                                         settings.maximumHostileLevelDifference, settings.evilEntries);
+}
+
+bool PlayerCombatResolutionRuntime::isCombattingUser(int user, int target, const AutocombatState &autocombat)
+{
+    return is_combatting_user(user, target, autocombat);
+}
+
+void PlayerCombatResolutionRuntime::engageAutocombat(int user, int targetUser, int targetMonster, std::uint8_t casting,
+                                                     std::uint32_t spellId, AutocombatState &autocombat)
+{
+    engage_autocombat(user, targetUser, targetMonster, casting, spellId, autocombat);
+}
+
+void PlayerCombatResolutionRuntime::killAutocombat(int user, bool clampEnergy, AutocombatState &autocombat)
+{
+    kill_autocombat(user, clampEnergy, autocombat, *this);
+}
+
+void PlayerCombatResolutionRuntime::knockPlayerDown(PlayerRecord &player)
+{
+    knock_player_down(-1, &player, *this, *this);
+}
+
+std::int32_t PlayerCombatResolutionRuntime::itemAbilityValue(std::uint32_t ability, std::uint32_t item)
+{
+    return get_item_ability_value(ability, item, nullptr, *this);
+}
+
+bool PlayerCombatResolutionRuntime::itemHasAbility(std::uint32_t ability, const ItemRecord &item)
+{
+    return item_has_ability(ability, 0, &item, *this);
+}
+
+std::int32_t PlayerCombatResolutionRuntime::spellAbilityValue(std::uint32_t ability, std::uint32_t spell)
+{
+    return get_spell_ability_value(ability, spell, nullptr, *this);
+}
+
+bool PlayerCombatResolutionRuntime::spellHasAbility(std::uint32_t ability, std::uint32_t spell)
+{
+    return spell_has_ability(ability, spell, nullptr, *this);
+}
+
+std::int32_t PlayerCombatResolutionRuntime::encumbrancePercent(PlayerRecord &player)
+{
+    return get_encumbrance_percent(-1, &player, *this, *this);
+}
+
+AttackResult *PlayerCombatResolutionRuntime::calculateAttack(FighterView *attacker, const FighterView *defender,
+                                                             const AutocombatState &state, AttackResult &result)
+{
+    return calculate_attack(attacker, defender, state, result, *this);
+}
+
 // 0042bd26. Establish or advance player-versus-player combat. One processing
 // pass may resolve as many as six attacks, rebuilding both temporary fighters
 // between attacks because damage, daze, equipment procs and death handling can
@@ -673,11 +759,11 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
     const auto engage = [&]
     {
         autocombat.attackTypeAtE4 = attackState.attackTypeAt4877E4;
-        engage_autocombat(attackerUser, defenderUser, 0xffff, 0, 0, autocombat);
+        runtime.engageAutocombat(attackerUser, defenderUser, 0xffff, 0, 0, autocombat);
     };
     const auto breakCombat = [&]
     {
-        kill_autocombat(attackerUser, true, autocombat, runtime);
+        runtime.killAutocombat(attackerUser, true, autocombat);
         runtime.displayAutocombatBroken(attackerUser, false);
     };
     const auto setDefenderCombatFlags = [&]
@@ -692,9 +778,7 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
     if (!autocombat.processing && defender->movementBlockAt5F6 != 0 && (attacker->flagsAt6F4 & 0x2000u) == 0)
     {
         runtime.append(kBrightRedPrompt);
-        runtime.append("You do not see ");
-        runtime.append(boundedText(defender->name, sizeof defender->name));
-        runtime.append(" here!\r");
+        runtime.append(formatNative("You do not see %s here!\r", defenderName().c_str()));
         runtime.tell_user(attackerUser);
         return 0;
     }
@@ -756,8 +840,7 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
         if (room->roomType != 5 || !settings.arenaCombatExemption)
         {
             const bool allowed =
-                hostile_player_target_allowed(*attacker, *defender, attackerUser, defenderUser,
-                                              settings.maximumHostileLevelDifference, settings.evilEntries);
+                runtime.hostileTargetAllowed(*attacker, *defender, attackerUser, defenderUser, settings);
             if (!allowed && runtime.diagnosticMode(attackerUser) == 0)
             {
                 runtime.append("Such an attack would result in a very unbalanced combat round.\r");
@@ -771,23 +854,31 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
         }
 
         setDefenderCombatFlags();
-        runtime.append(kCombatEngagedPrefix);
-        runtime.append("*Combat Engaged*\r");
-        runtime.tell_user(attackerUser);
-        if (attackState.attackTypeAt4877E0 == 4)
+        const bool backstabEngagement = attackState.attackTypeAt4877E0 == 4;
+        if (backstabEngagement)
         {
-            if (is_combatting_user(defenderUser, attackerUser, autocombat))
+            // 0042bfc0 prints the clear-line prefix and the colour as separate prfs.
+            runtime.append(kNeutralPrefix);
+            runtime.append(kCombatEngagedColour);
+            runtime.append("*Combat Engaged*\r");
+            runtime.tell_user(attackerUser);
+            if (runtime.isCombattingUser(defenderUser, attackerUser, autocombat))
             {
                 setAttackTypeBoth(5);
             }
         }
-        else if (announceEngagement)
+        else
+        {
+            runtime.append(kCombatEngagedPrefix);
+            runtime.append("*Combat Engaged*\r");
+            runtime.tell_user(attackerUser);
+        }
+        if (!backstabEngagement && announceEngagement)
         {
             if ((defender->flagsAt700 & 0x0002u) == 0)
             {
                 runtime.append(kCombatEngagedPrefix);
-                runtime.append(attackerName());
-                runtime.append(" moves to attack you!\r");
+                runtime.append(formatNative("%s moves to attack you!\r", attackerName().c_str()));
                 runtime.prfPrompt(defenderUser);
                 runtime.tell_user(defenderUser);
             }
@@ -796,10 +887,7 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
                 runtime.sendInjectedAttackNotice(defenderUser, attackerName());
             }
             runtime.append(kCombatEngagedPrefix);
-            runtime.append(attackerName());
-            runtime.append(" moves to attack ");
-            runtime.append(boundedText(defender->name, sizeof defender->name));
-            runtime.append("!\r");
+            runtime.append(formatNative("%s moves to attack %s!\r", attackerName().c_str(), defenderName().c_str()));
             runtime.tell_room(attacker->mapNumber, attacker->roomNumber, attackerUser, defenderUser, 0, 1, 1, 0xff);
         }
 
@@ -828,12 +916,12 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
     const auto rebuildFighters = [&]
     {
         select_random_attack_profile(randomProfile, runtime);
-        if (!move_player_to_fighter(attacker, &attackingFighter, -1, attackState, weaponTooFast, runtime))
+        if (!runtime.movePlayerToFighter(attacker, &attackingFighter, -1, attackState, weaponTooFast))
         {
             return false;
         }
         const auto alignment = static_cast<std::int8_t>(player_fighter_alignment_mode(*attacker));
-        return move_player_to_fighter(defender, &defendingFighter, alignment, attackState, weaponTooFast, runtime);
+        return runtime.movePlayerToFighter(defender, &defendingFighter, alignment, attackState, weaponTooFast);
     };
     if (!rebuildFighters())
     {
@@ -859,7 +947,7 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
     for (int swing = 0; swing < 6 && !stopAttacking && defenderKillStatus == 0; ++swing)
     {
         retaliationState = 0;
-        lastResult = calculate_attack(&attackingFighter, &defendingFighter, autocombat, result, runtime);
+        lastResult = runtime.calculateAttack(&attackingFighter, &defendingFighter, autocombat, result);
         // Both addresses are local and non-null, so calculate_attack always
         // returns this result just as the native global helper does.
         auto &resolved = *lastResult;
@@ -938,8 +1026,7 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
                 AttackMessageTemplates templates{};
                 select_dodged_attack_messages(templates);
                 runtime.append(kCyanCombatPrefix);
-                runtime.append(defenderName());
-                runtime.append(" dodges your attack!\r");
+                runtime.append(formatNative("%s dodges your attack!\r", defenderName().c_str()));
                 runtime.prfPrompt(attackerUser);
                 runtime.tell_user(attackerUser);
 
@@ -989,8 +1076,8 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
                 retaliationState = 1;
                 // 0042c66a/0042c7d9 reload the current worn slot after RNG and
                 // HP loss, including the native spell-to-worn-item quirk.
-                const auto messageNumber = static_cast<std::uint32_t>(
-                    get_item_ability_value(0x89, defender->wornItems[slot], nullptr, runtime));
+                const auto messageNumber =
+                    static_cast<std::uint32_t>(runtime.itemAbilityValue(0x89, defender->wornItems[slot]));
                 auto *message = messageNumber == 0 ? nullptr : runtime.getMessageData(messageNumber);
                 appendRetaliationMessage(message, attackerUser, defenderUser, reflected, *attacker, runtime);
             };
@@ -1002,7 +1089,7 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
                 {
                     continue;
                 }
-                const auto ability = get_item_ability_value(0x48, itemNumber, nullptr, runtime);
+                const auto ability = runtime.itemAbilityValue(0x48, itemNumber);
                 if (ability == 0)
                 {
                     continue;
@@ -1016,8 +1103,8 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
                 {
                     continue;
                 }
-                auto ability = get_spell_ability_value(0x48, spellNumber, nullptr, runtime);
-                if (ability == 0 && spell_has_ability(0x48, spellNumber, nullptr, runtime))
+                auto ability = runtime.spellAbilityValue(0x48, spellNumber);
+                if (ability == 0 && runtime.spellHasAbility(0x48, spellNumber))
                 {
                     ability = defender->activeSpellValues[slot];
                 }
@@ -1069,7 +1156,7 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
             {
                 if (defender->healthAtB0 < 1 && defenderWasAlive)
                 {
-                    knock_player_down(-1, defender, runtime, runtime);
+                    runtime.knockPlayerDown(*defender);
                 }
             }
             else
@@ -1088,7 +1175,7 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
                 const auto *weapon = runtime.get_item_data(attacker->weaponHand);
                 if (weapon)
                 {
-                    if (item_has_ability(8, 0, weapon, runtime))
+                    if (runtime.itemHasAbility(8, *weapon))
                     {
                         attacker->healthAtB0 = addWord(attacker->healthAtB0, resolved.damage);
                         if (attacker->healthAtB0 > wrappedWord(attacker->maximumHitPoints))
@@ -1096,7 +1183,7 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
                             attacker->healthAtB0 = wrappedWord(attacker->maximumHitPoints);
                         }
                     }
-                    if (defenderKillStatus == 0 && item_has_ability(0x72, 0, weapon, runtime) &&
+                    if (defenderKillStatus == 0 && runtime.itemHasAbility(0x72, *weapon) &&
                         runtime.usePlayerTarget(*weapon, attackerUser, defenderUser, 0x0b) == 2)
                     {
                         stopAttacking = true;
@@ -1121,10 +1208,10 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
             if (attackState.attackTypeAt4877E4 == 7)
             {
                 // 0042cba5/0042cbc5 add strength WORD +0xa6 on both sides.
-                const auto attackerEncumbrance = get_encumbrance_percent(-1, attacker, runtime, runtime);
+                const auto attackerEncumbrance = runtime.encumbrancePercent(*attacker);
                 const auto attackerMetric = static_cast<std::uint16_t>(static_cast<std::uint16_t>(attackerEncumbrance) +
                                                                        attacker->level + attacker->effectiveStrength);
-                const auto defenderEncumbrance = get_encumbrance_percent(-1, defender, runtime, runtime);
+                const auto defenderEncumbrance = runtime.encumbrancePercent(*defender);
                 const auto defenderMetric = static_cast<std::uint16_t>(static_cast<std::uint16_t>(defenderEncumbrance) +
                                                                        defender->level + defender->effectiveStrength);
                 if (defenderMetric < attackerMetric)
@@ -1132,16 +1219,13 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
                     defender->flagsAt7C8 |= 0x0200u;
                     defender->dazeCountdownAt7EA = wrappedByte(settings.dazeRounds);
                     runtime.append(kBrightRedCombatPrefix);
-                    runtime.append("You smashed ");
-                    runtime.append(boundedText(defender->name, sizeof defender->name));
-                    runtime.append(" to the ground!\r");
+                    runtime.append(formatNative("You smashed %s to the ground!\r", defenderName().c_str()));
                     runtime.tell_user(attackerUser);
                     runtime.append(kBrightRedCombatPrefix);
                     runtime.append("You are smashed to the ground!\r");
                     runtime.tell_user(defenderUser);
                     runtime.append(kBrightRedCombatPrefix);
-                    runtime.append(boundedText(defender->name, sizeof defender->name));
-                    runtime.append(" is smashed to the ground defenseless!\r");
+                    runtime.append(formatNative("%s is smashed to the ground defenseless!\r", defenderName().c_str()));
                     runtime.tell_room(attacker->mapNumber, attacker->roomNumber, attackerUser, defenderUser, 0, 1, 1,
                                       0xff);
                 }
@@ -1165,6 +1249,61 @@ int attack_user_user(int attackerUser, int defenderUser, bool announceEngagement
         breakCombat();
     }
     return lastResult ? lastResult->outcome : 0;
+}
+
+bool UserMonsterCombatResolutionRuntime::monsterAcceptsWeaponAttack(const PlayerRecord &attacker,
+                                                                    const MonsterRecord *monster,
+                                                                    const KnownMonsterRecord *known)
+{
+    return monster_accepts_weapon_attack(attacker, monster, known, *this, *this, *this);
+}
+
+bool UserMonsterCombatResolutionRuntime::moveMonsterToFighter(const MonsterRecord *monster, FighterView *fighter,
+                                                              std::int32_t attackIndex, std::int8_t requestedMode,
+                                                              const AttackCommandState &attackState,
+                                                              std::int32_t ratingPenalty, MessageCache &messages)
+{
+    return move_monster_to_fighter(monster, fighter, attackIndex, requestedMode, attackState, ratingPenalty, *this,
+                                   *this, *this, messages);
+}
+
+void UserMonsterCombatResolutionRuntime::engageAutocombat(int user, int targetUser, int targetMonster,
+                                                          std::uint8_t casting, std::uint32_t spellId,
+                                                          AutocombatState &autocombat)
+{
+    engage_autocombat(user, targetUser, targetMonster, casting, spellId, autocombat);
+}
+
+std::int32_t UserMonsterCombatResolutionRuntime::itemAbilityValue(std::uint32_t ability, std::uint32_t item)
+{
+    return get_item_ability_value(ability, item, nullptr, *this);
+}
+
+bool UserMonsterCombatResolutionRuntime::itemHasAbility(std::uint32_t ability, const ItemRecord &item)
+{
+    return item_has_ability(ability, 0, &item, *this);
+}
+
+std::int32_t UserMonsterCombatResolutionRuntime::spellAbilityValue(std::uint32_t ability, std::uint32_t spell)
+{
+    return get_spell_ability_value(ability, spell, nullptr, *this);
+}
+
+bool UserMonsterCombatResolutionRuntime::spellHasAbility(std::uint32_t ability, std::uint32_t spell)
+{
+    return spell_has_ability(ability, spell, nullptr, *this);
+}
+
+void UserMonsterCombatResolutionRuntime::terminateMonsterSpell(MonsterRecord &monster, const SpellRecord &spell,
+                                                               std::int16_t value)
+{
+    perform_spell_termination_monster_upkeep(&monster, &spell, value);
+}
+
+AttackResult *UserMonsterCombatResolutionRuntime::calculateAttack(FighterView *attacker, const FighterView *defender,
+                                                                  const AutocombatState &state, AttackResult &result)
+{
+    return calculate_attack(attacker, defender, state, result, *this);
 }
 
 // 0042cfab. Establish or advance a player attack against an active monster,
@@ -1195,7 +1334,7 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
     const auto engage = [&]
     {
         autocombat.attackTypeAtE4 = attackState.attackTypeAt4877E4;
-        engage_autocombat(attackerUser, -1, static_cast<int>(monsterNumber), 0, 0, autocombat);
+        runtime.engageAutocombat(attackerUser, -1, static_cast<int>(monsterNumber), 0, 0, autocombat);
     };
     const auto diagnostic = [&] { return runtime.diagnosticMode(attackerUser) != 0; };
 
@@ -1277,13 +1416,13 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
         FighterView unusedMonsterFighter{};
         bool weaponTooFast = false;
         const auto alignment = static_cast<std::int8_t>(player_fighter_alignment_mode(*attacker));
-        (void)move_player_to_fighter(attacker, &unusedPlayerFighter, alignment, attackState, weaponTooFast, runtime);
-        (void)move_monster_to_fighter(monster, &unusedMonsterFighter, 0, alignment, attackState,
-                                      runtime.combatRatingPenalty(), runtime, runtime, runtime, messages);
+        (void)runtime.movePlayerToFighter(attacker, &unusedPlayerFighter, alignment, attackState, weaponTooFast);
+        (void)runtime.moveMonsterToFighter(monster, &unusedMonsterFighter, 0, alignment, attackState,
+                                           runtime.combatRatingPenalty(), messages);
 
         if (known)
         {
-            if (!monster_accepts_weapon_attack(*attacker, monster, known, runtime, runtime, runtime))
+            if (!runtime.monsterAcceptsWeaponAttack(*attacker, monster, known))
             {
                 runtime.append("You are not using the required weapon to hit this monster!\r");
                 runtime.tell_user(attackerUser);
@@ -1333,10 +1472,9 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
                 {
                     return 0;
                 }
-                runtime.append(boundedText(monster->name, sizeof monster->name));
-                runtime.append(" moves to protect ");
-                runtime.append(protectedName);
-                runtime.append("\r");
+                runtime.append(formatNative("%s moves to protect %s\r",
+                                            boundedText(monster->name, sizeof monster->name).c_str(),
+                                            protectedName.c_str()));
                 runtime.tell_user(attackerUser);
 
                 immunity = 0;
@@ -1370,13 +1508,11 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
                 {
                     const char *attackName =
                         attackState.attackTypeAt4877E4 == 2 || attackState.attackTypeAt4877E4 == 3 ? "feet" : "fists";
-                    runtime.append("Your ");
-                    runtime.append(attackName);
-                    runtime.append(" have no effect against this monster!\r");
+                    runtime.append(formatNative("Your %s have no effect against this monster!\r", attackName));
                     runtime.tell_user(attackerUser);
                     return 0;
                 }
-                if (get_item_ability_value(0x1c, attacker->weaponHand, nullptr, runtime) < immunity)
+                if (runtime.itemAbilityValue(0x1c, attacker->weaponHand) < immunity)
                 {
                     runtime.append("Your weapon has no effect against this monster!\r");
                     runtime.tell_user(attackerUser);
@@ -1385,16 +1521,22 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
             }
         }
 
-        runtime.append(kCombatEngagedPrefix);
-        runtime.append("*Combat Engaged*\r");
-        runtime.tell_user(attackerUser);
-        if (attackState.attackTypeAt4877E4 != 4)
+        if (attackState.attackTypeAt4877E4 == 4)
+        {
+            // 0042d451 prints the clear-line prefix and the colour as separate prfs.
+            runtime.append(kNeutralPrefix);
+            runtime.append(kCombatEngagedColour);
+            runtime.append("*Combat Engaged*\r");
+            runtime.tell_user(attackerUser);
+        }
+        else
         {
             runtime.append(kCombatEngagedPrefix);
-            runtime.append(boundedText(attacker->name, sizeof attacker->name));
-            runtime.append(" moves to attack ");
-            runtime.append(boundedText(monster->name, sizeof monster->name));
-            runtime.append(".\r");
+            runtime.append("*Combat Engaged*\r");
+            runtime.tell_user(attackerUser);
+            runtime.append(kCombatEngagedPrefix);
+            runtime.append(formatNative("%s moves to attack %s.\r", boundedText(attacker->name, sizeof attacker->name).c_str(),
+                                        boundedText(monster->name, sizeof monster->name).c_str()));
             runtime.tell_room(attacker->mapNumber, attacker->roomNumber, attackerUser, -1, 0, 1, 1, 0xff);
         }
 
@@ -1426,13 +1568,13 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
     const auto rebuildFighters = [&]
     {
         select_random_attack_profile(randomProfile, runtime);
-        if (!move_player_to_fighter(attacker, &attackingFighter, -1, attackState, weaponTooFast, runtime))
+        if (!runtime.movePlayerToFighter(attacker, &attackingFighter, -1, attackState, weaponTooFast))
         {
             return false;
         }
         const auto alignment = static_cast<std::int8_t>(player_fighter_alignment_mode(*attacker));
-        return move_monster_to_fighter(monster, &defendingFighter, 0, alignment, attackState,
-                                       runtime.combatRatingPenalty(), runtime, runtime, runtime, messages);
+        return runtime.moveMonsterToFighter(monster, &defendingFighter, 0, alignment, attackState,
+                                            runtime.combatRatingPenalty(), messages);
     };
     if (!rebuildFighters())
     {
@@ -1445,15 +1587,13 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
         if (monster->dazeRoundsAt168 < 1)
         {
             monster->flagsAt128 &= ~std::uint32_t{8};
+            const auto risen = formatNative("Slightly dazed the %s rises from the floor.\r",
+                                            boundedText(monster->name, sizeof monster->name).c_str());
             runtime.append(kCombatEngagedPrefix);
-            runtime.append("Slightly dazed the ");
-            runtime.append(boundedText(monster->name, sizeof monster->name));
-            runtime.append(" rises from the floor.\r");
+            runtime.append(risen);
             runtime.tell_user(attackerUser);
             runtime.append(kCombatEngagedPrefix);
-            runtime.append("Slightly dazed the ");
-            runtime.append(boundedText(monster->name, sizeof monster->name));
-            runtime.append(" rises from the floor.\r");
+            runtime.append(risen);
             runtime.tell_room(attacker->mapNumber, attacker->roomNumber, attackerUser, -1, 0, 1, 1, 0xff);
         }
         else
@@ -1490,7 +1630,7 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
             return 0;
         }
 
-        lastResult = calculate_attack(&attackingFighter, &defendingFighter, autocombat, result, runtime);
+        lastResult = runtime.calculateAttack(&attackingFighter, &defendingFighter, autocombat, result);
         auto &resolved = *lastResult;
         if (diagnostic())
         {
@@ -1525,11 +1665,9 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
             static_cast<std::uint16_t>(attacker->energyAtBA - static_cast<std::uint16_t>(resolved.attackerValueAt14));
         if (diagnostic())
         {
-            runtime.append("DEBUG : SUBTRACT ENERGY ");
-            runtime.append(std::to_string(static_cast<std::uint32_t>(resolved.attackerValueAt14)));
-            runtime.append(" : REMAINING ");
-            runtime.append(std::to_string(attacker->energyAtBA));
-            runtime.append(".\r");
+            runtime.append(formatNative("DEBUG : SUBTRACT ENERGY %u : REMAINING %u.\r",
+                                        static_cast<unsigned>(resolved.attackerValueAt14),
+                                        static_cast<unsigned>(attacker->energyAtBA)));
             runtime.tell_user(attackerUser);
         }
 
@@ -1610,9 +1748,9 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
                 }
                 retaliationState = 1;
                 // 0042da3b/0042db97 re-read this slot after RNG and HP loss.
-                const auto messageNumber = static_cast<std::uint32_t>(
-                    spell ? get_spell_ability_value(0x89, monster->activeSpells[slot], nullptr, runtime)
-                          : get_item_ability_value(0x89, monster->equipmentAtB4[slot], nullptr, runtime));
+                const auto messageNumber =
+                    static_cast<std::uint32_t>(spell ? runtime.spellAbilityValue(0x89, monster->activeSpells[slot])
+                                                     : runtime.itemAbilityValue(0x89, monster->equipmentAtB4[slot]));
                 auto *message = messageNumber == 0 ? nullptr : messages.get_message_data(messageNumber);
                 appendMonsterRetaliationMessage(message, attackerUser, reflected, *attacker, runtime);
             };
@@ -1624,7 +1762,7 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
                 {
                     continue;
                 }
-                const auto ability = get_item_ability_value(0x48, itemNumber, nullptr, runtime);
+                const auto ability = runtime.itemAbilityValue(0x48, itemNumber);
                 if (ability == 0)
                 {
                     continue;
@@ -1638,8 +1776,8 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
                 {
                     continue;
                 }
-                auto ability = get_spell_ability_value(0x48, spellNumber, nullptr, runtime);
-                if (ability == 0 && spell_has_ability(0x48, spellNumber, nullptr, runtime))
+                auto ability = runtime.spellAbilityValue(0x48, spellNumber);
+                if (ability == 0 && runtime.spellHasAbility(0x48, spellNumber))
                 {
                     ability = monster->activeSpellValues[slot];
                 }
@@ -1695,7 +1833,7 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
                 const auto *weapon = runtime.get_item_data(attacker->weaponHand);
                 if (weapon)
                 {
-                    if (item_has_ability(8, 0, weapon, runtime))
+                    if (runtime.itemHasAbility(8, *weapon))
                     {
                         attacker->healthAtB0 = addWord(attacker->healthAtB0, resolved.damage);
                         if (attacker->healthAtB0 > wrappedWord(attacker->maximumHitPoints))
@@ -1703,7 +1841,7 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
                             attacker->healthAtB0 = wrappedWord(attacker->maximumHitPoints);
                         }
                     }
-                    if (item_has_ability(0x72, 0, weapon, runtime))
+                    if (runtime.itemHasAbility(0x72, *weapon))
                     {
                         (void)runtime.useMonsterTarget(*weapon, attackerUser, monsterNumber, 0x0b);
                         monsterKilled = runtime.checkKillMonster(*monster, attackerUser);
@@ -1733,15 +1871,13 @@ int attack_user_monster(int attackerUser, std::uint32_t monsterNumber, AttackCom
                 {
                     monster->flagsAt128 |= 8u;
                     monster->dazeRoundsAt168 = wrappedWord(settings.dazeRounds);
+                    const auto smashed = formatNative("The %s is smashed to the floor defenseless!\r",
+                                                      boundedText(monster->name, sizeof monster->name).c_str());
                     runtime.append(kBrightRedCombatPrefix);
-                    runtime.append("The ");
-                    runtime.append(boundedText(monster->name, sizeof monster->name));
-                    runtime.append(" is smashed to the floor defenseless!\r");
+                    runtime.append(smashed);
                     runtime.tell_room(attacker->mapNumber, attacker->roomNumber, attackerUser, -1, 0, 1, 1, 0xff);
                     runtime.append(kBrightRedCombatPrefix);
-                    runtime.append("The ");
-                    runtime.append(boundedText(monster->name, sizeof monster->name));
-                    runtime.append(" is smashed to the floor defenseless!\r");
+                    runtime.append(smashed);
                     runtime.tell_user(attackerUser);
                 }
             }
@@ -1864,8 +2000,8 @@ int attack_monster_user(std::uint32_t monsterNumber, int targetUser, AttackComma
 
     if (confirm_monster_in_room(monster->roomNumber, monster->mapNumber, monster->number, runtime) == -1)
     {
-        runtime.append(boundedText(monster->name, sizeof monster->name));
-        runtime.append(" appears!\r");
+        // One prf: prf("%s appears!\r", name).
+        runtime.append(formatNative("%s appears!\r", boundedText(monster->name, sizeof monster->name).c_str()));
         runtime.tell_room(monster->mapNumber, monster->roomNumber, -1, -1, 0, 1, 1, 0xff);
         (void)add_monster_to_room(nullptr, monster->roomNumber, monster->mapNumber, monster->number, runtime);
     }
@@ -1973,9 +2109,10 @@ int attack_monster_user(std::uint32_t monsterNumber, int targetUser, AttackComma
             return 0;
         }
         bool weaponTooFast = false;
-        if (!move_player_to_fighter(target, &defendingFighter,
-                                    static_cast<std::int8_t>(monster_fighter_alignment_mode(*known)), attackState,
-                                    weaponTooFast, runtime))
+        // Through the runtime seam, as the other attack resolutions reach it, so a check can supply the fighter.
+        if (!runtime.movePlayerToFighter(target, &defendingFighter,
+                                         static_cast<std::int8_t>(monster_fighter_alignment_mode(*known)), attackState,
+                                         weaponTooFast))
         {
             return 0;
         }
@@ -1986,24 +2123,25 @@ int attack_monster_user(std::uint32_t monsterNumber, int targetUser, AttackComma
             if (monster->dazeRoundsAt168 < 1)
             {
                 monster->flagsAt128 &= ~std::uint32_t{8};
+                // Each line is one prf after its prefix.
+                const auto risen = formatNative("Slightly dazed the %s rises from the floor.\r",
+                                                boundedText(monster->name, sizeof monster->name).c_str());
                 runtime.append(kCombatEngagedPrefix);
-                runtime.append("Slightly dazed the ");
-                runtime.append(boundedText(monster->name, sizeof monster->name));
-                runtime.append(" rises from the floor.\r");
+                runtime.append(risen);
                 runtime.tell_user(targetUser);
                 runtime.append(kCombatEngagedPrefix);
-                runtime.append("Slightly dazed the ");
-                runtime.append(boundedText(monster->name, sizeof monster->name));
-                runtime.append(" rises from the floor.\r");
+                runtime.append(risen);
                 runtime.tell_room(target->mapNumber, target->roomNumber, targetUser, -1, 0, 1, 1, 0xff);
             }
             else
             {
-                const auto penalty = static_cast<std::uint32_t>(runtime.combatRatingPenalty());
+                // 0042e7f6 and 0042e819 compare the penalty signed (jge); the subtraction wraps.
+                const auto penalty = runtime.combatRatingPenalty();
                 const auto applyPenalty = [penalty](std::int32_t value)
                 {
-                    const auto bits = static_cast<std::uint32_t>(value);
-                    return bits < penalty ? 0 : static_cast<std::int32_t>(bits - penalty);
+                    return penalty > value ? 0
+                                           : static_cast<std::int32_t>(static_cast<std::uint32_t>(value) -
+                                                                       static_cast<std::uint32_t>(penalty));
                 };
                 attackingFighter.attackRating = applyPenalty(attackingFighter.attackRating);
                 attackingFighter.defenseRating = applyPenalty(attackingFighter.defenseRating);

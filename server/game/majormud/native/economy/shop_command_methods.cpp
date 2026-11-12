@@ -59,6 +59,7 @@ std::uint32_t calculatePurchasePrice(std::uint32_t basePrice, const PlayerRecord
     }
 
     const auto charmFactor = static_cast<std::uint32_t>(110u - static_cast<std::uint32_t>(player.effectiveCharm) / 5u);
+    // 0041c15d: the one-operand IMUL's high half is discarded (EDX is zeroed before the DIV), so the product wraps.
     auto markedUp = static_cast<std::uint32_t>((static_cast<std::uint32_t>(shop.markupPercentAtD2) + 100u) * basePrice);
     markedUp /= 100u;
     auto price = static_cast<std::uint32_t>(charmFactor * markedUp);
@@ -88,7 +89,7 @@ void removePoisonSpells(int user, PlayerRecord &player, BuyItemRuntime &runtime)
             player.activeSpellRounds[slot] = 0;
             continue;
         }
-        if (!spell_has_ability(0x13, 0, spell, runtime))
+        if (!runtime.spellHasAbility(0x13, *spell))
         {
             continue;
         }
@@ -96,7 +97,7 @@ void removePoisonSpells(int user, PlayerRecord &player, BuyItemRuntime &runtime)
         player.activeSpells[slot] = 0;
         player.activeSpellValues[slot] = 0;
         player.activeSpellRounds[slot] = 0;
-        perform_spell_termination_player_upkeep(user, &player, spell, value, true, runtime);
+        runtime.terminateSpell(user, player, *spell, value);
     }
 }
 
@@ -162,11 +163,11 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
                              static_cast<std::int32_t>(player->healthAtB0);
         const auto price = static_cast<std::uint32_t>(missing * 2);
         const auto payment = oneDenomination(price, 0);
-        if (check_currency(user, payment, runtime, rates))
+        if (runtime.checkCurrency(user, payment, rates))
         {
             runtime.append(clearAndBlue);
             runtime.append("You hand over");
-            (void)deduct_currency(user, payment, true, runtime, runtime, currencyNames, rates);
+            (void)runtime.deductCurrency(user, payment, true, currencyNames, rates);
             runtime.append(" and all your wounds are healed.\r");
             runtime.tell_user(user);
             player->healthAtB0 = static_cast<std::int16_t>(player->maximumHitPoints);
@@ -184,7 +185,7 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
     {
         const bool poisoned = player->spellStateAtBE != 0;
         const auto payment = oneDenomination(poisoned ? 25u : 15u, 1);
-        if (!check_currency(user, payment, runtime, rates))
+        if (!runtime.checkCurrency(user, payment, rates))
         {
             runtime.append(clearAndRed);
             runtime.append("You do not have sufficient funds to buy curing!\r");
@@ -194,7 +195,7 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
 
         runtime.append(clearAndBlue);
         runtime.append("You hand over");
-        (void)deduct_currency(user, payment, true, runtime, runtime, currencyNames, rates);
+        (void)runtime.deductCurrency(user, payment, true, currencyNames, rates);
         runtime.append(poisoned ? " and your poisoning is cured.\r" : " and find that you were not poisoned!\r");
         runtime.tell_user(user);
         if (poisoned)
@@ -217,8 +218,7 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
     std::uint16_t listedPrice = 0;
     std::size_t selectedSlot = 0;
     int matchCount = 0;
-    auto *item =
-        const_cast<ItemRecord *>(get_shop_item_from_name(query, shop, &matchCount, runtime, runtime, options, runtime));
+    auto *item = const_cast<ItemRecord *>(runtime.shopItemFromName(query, shop, &matchCount, options));
     if (!item)
     {
         if (matchCount > 0)
@@ -240,7 +240,7 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
 
                 const bool ownerRemoved =
                     item->gameLimit == 0 ||
-                    remove_logical_from_room(item, player->mapNumber, player->roomNumber, runtime, runtime);
+                    runtime.removeLogicalFromRoom(item, player->mapNumber, player->roomNumber);
                 if (ownerRemoved)
                 {
                     available = true;
@@ -270,7 +270,7 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
         }
         else if (shop->typeAtCC == 12)
         {
-            auto *gang = gangs.get_gang_data(player->gangNameAt6C8);
+            auto *gang = runtime.gangData(gangs, player->gangNameAt6C8);
             if (!gang || runtime.sameas(gang->leader, player->name) == 0)
             {
                 status = 6;
@@ -281,17 +281,14 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
                 if (runtime.diagnosticsEnabled(user))
                 {
                     runtime.append(normalWhite);
-                    runtime.append("FOUND GANG LEADER ");
-                    runtime.append(gang->leader);
-                    runtime.append(" MATCHES ");
-                    runtime.append(player->name);
-                    runtime.append(".\r");
+                    runtime.append(std::string("FOUND GANG LEADER ") + gang->leader + " MATCHES " + player->name +
+                                   ".\r");
                     runtime.tell_user(user);
                 }
 
                 for (const auto inventoryItem : player->inventoryItems)
                 {
-                    if (inventoryItem != 0 && item_has_ability(0xb5, inventoryItem, nullptr, runtime))
+                    if (inventoryItem != 0 && runtime.itemHasAbility(0xb5, inventoryItem))
                     {
                         available = false;
                         status = 4;
@@ -304,15 +301,12 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
                 {
                     if (runtime.diagnosticsEnabled(user))
                     {
-                        runtime.append("GANG EXP : ");
-                        runtime.append(std::to_string(gang->experience));
-                        runtime.append("\r");
-                        runtime.append("GANG EXP : REQ BASE (* 10000) ");
-                        runtime.append(std::to_string(static_cast<std::int32_t>(settings.gangHouseExperienceBase)));
-                        runtime.append("\r");
-                        runtime.append("GANG EXP : REQUIRED           ");
-                        runtime.append(std::to_string(static_cast<std::int32_t>(requiredExperience)));
-                        runtime.append("\r");
+                        runtime.append("GANG EXP : " + std::to_string(gang->experience) + "\r");
+                        runtime.append("GANG EXP : REQ BASE (* 10000) " +
+                                       std::to_string(static_cast<std::int32_t>(settings.gangHouseExperienceBase)) +
+                                       "\r");
+                        runtime.append("GANG EXP : REQUIRED           " +
+                                       std::to_string(static_cast<std::int32_t>(requiredExperience)) + "\r");
                         runtime.tell_user(user);
                     }
                     availableExperience = gang->experience;
@@ -347,7 +341,7 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
                         }
                         const bool ownerRemoved =
                             item->gameLimit == 0 ||
-                            remove_logical_from_room(item, player->mapNumber, player->roomNumber, runtime, runtime);
+                            runtime.removeLogicalFromRoom(item, player->mapNumber, player->roomNumber);
                         if (ownerRemoved)
                         {
                             available = true;
@@ -383,7 +377,7 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
                 {
                     const bool ownerRemoved =
                         item->gameLimit == 0 ||
-                        remove_logical_from_room(item, player->mapNumber, player->roomNumber, runtime, runtime);
+                        runtime.removeLogicalFromRoom(item, player->mapNumber, player->roomNumber);
                     if (ownerRemoved)
                     {
                         available = true;
@@ -398,7 +392,7 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
                         --shop->currentStock[slot];
                     }
                 }
-                else if (shop->currentStock[slot] > 1 && item_has_ability(0xb5, shop->itemIds[slot], nullptr, runtime))
+                else if (shop->currentStock[slot] > 1 && runtime.itemHasAbility(0xb5, shop->itemIds[slot]))
                 {
                     // TODO: fix (native behavior): currentStock is known to be
                     // zero here, so the greater-than-one repair is unreachable.
@@ -421,11 +415,11 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
             price = calculatePurchasePrice(price, *player, *shop);
 
             const auto payment = oneDenomination(price, 0);
-            if (!check_currency(user, payment, runtime, rates))
+            if (!runtime.checkCurrency(user, payment, rates))
             {
                 available = false;
                 status = 2;
-                (void)add_logical_to_room(item, player->mapNumber, player->roomNumber, runtime, runtime);
+                (void)runtime.addLogicalToRoom(item, player->mapNumber, player->roomNumber);
             }
         }
     }
@@ -436,18 +430,14 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
         switch (status)
         {
         default:
-            runtime.append(name);
-            runtime.append(" is not a known item.\r");
+            // 0041c216 prints the query itself; an item is never found with status zero.
+            runtime.append(std::string(query) + " is not a known item.\r");
             break;
         case 1:
-            runtime.append("You cannot buy ");
-            runtime.append(name);
-            runtime.append(" here!\r");
+            runtime.append(std::string("You cannot buy ") + name + " here!\r");
             break;
         case 2:
-            runtime.append("You cannot afford ");
-            runtime.append(name);
-            runtime.append(".\r");
+            runtime.append(std::string("You cannot afford ") + name + ".\r");
             break;
         case 4:
             runtime.append("You are already the owner of a gang house.\r");
@@ -478,22 +468,16 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
     }
 
     const auto itemNumber = item->number;
-    if (add_item_to_inventory(user, 0, -2, item, runtime, runtime, runtime, runtime, runtime, runtime))
+    if (runtime.addItemToInventory(user, item))
     {
         item = const_cast<ItemRecord *>(runtime.get_item_data(itemNumber));
         // Native dereferences the reloaded pointer without a null check.
         runtime.append(clearLine);
-        runtime.append("You see ");
-        runtime.append(player->name);
-        runtime.append(" buy a ");
-        runtime.append(item->name);
-        runtime.append(".\r");
+        runtime.append(std::string("You see ") + player->name + " buy a " + item->name + ".\r");
         runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
 
-        runtime.append("You just bought ");
-        runtime.append(item->name);
-        runtime.append(" for");
-        (void)deduct_currency(user, oneDenomination(price, 0), true, runtime, runtime, currencyNames, rates);
+        runtime.append(std::string("You just bought ") + item->name + " for");
+        (void)runtime.deductCurrency(user, oneDenomination(price, 0), true, currencyNames, rates);
         runtime.append(".\r");
 
         --shop->currentStock[selectedSlot];
@@ -512,7 +496,7 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
                 shop->restockIntervalMinutes[selectedSlot] = 0;
                 shop->restockAmounts[selectedSlot] = 5;
             }
-            deposit_gangleaders_account(shop, price, bankbooks, runtime);
+            runtime.depositGangLeadersAccount(shop, price, bankbooks);
         }
     }
     else
@@ -521,6 +505,63 @@ void buy_item(std::uint32_t shopNumber, const char *query, MultipleOptions &opti
         // does not restore the limited item's room-owner record removed above.
     }
     runtime.tell_user(user);
+}
+
+const ItemRecord *BuyItemRuntime::shopItemFromName(const char *query, const ShopRecord *shop, int *matchCount,
+                                                   MultipleOptions &options)
+{
+    return get_shop_item_from_name(query, shop, matchCount, *this, *this, options, *this);
+}
+
+GangRecord *BuyItemRuntime::gangData(GangCache &gangs, const char *name)
+{
+    return gangs.get_gang_data(name);
+}
+
+bool BuyItemRuntime::checkCurrency(int user, Currency requested, CurrencyRates rates)
+{
+    return check_currency(user, requested, *this, rates) != 0;
+}
+
+bool BuyItemRuntime::deductCurrency(int user, Currency requested, bool describe, const CurrencyNames &names,
+                                    CurrencyRates rates)
+{
+    return deduct_currency(user, requested, describe, *this, *this, names, rates);
+}
+
+bool BuyItemRuntime::itemHasAbility(std::uint32_t ability, std::uint32_t itemNumber)
+{
+    return item_has_ability(ability, itemNumber, nullptr, *this);
+}
+
+bool BuyItemRuntime::spellHasAbility(std::uint32_t ability, const SpellRecord &spell)
+{
+    return spell_has_ability(ability, 0, &spell, *this);
+}
+
+void BuyItemRuntime::terminateSpell(int user, PlayerRecord &player, const SpellRecord &spell, std::int32_t value)
+{
+    perform_spell_termination_player_upkeep(user, &player, &spell, value, true, *this);
+}
+
+bool BuyItemRuntime::removeLogicalFromRoom(ItemRecord *item, std::uint32_t map, std::uint32_t room)
+{
+    return remove_logical_from_room(item, map, room, *this, *this);
+}
+
+bool BuyItemRuntime::addLogicalToRoom(ItemRecord *item, std::uint32_t map, std::uint32_t room)
+{
+    return add_logical_to_room(item, map, room, *this, *this);
+}
+
+bool BuyItemRuntime::addItemToInventory(int user, ItemRecord *item)
+{
+    return add_item_to_inventory(user, 0, -2, item, *this, *this, *this, *this, *this, *this);
+}
+
+void BuyItemRuntime::depositGangLeadersAccount(ShopRecord *shop, std::uint32_t copper, BankbookCache *bankbooks)
+{
+    deposit_gangleaders_account(shop, copper, bankbooks, *this);
 }
 
 // 00453be1. SELL clears the LIST/paging flags before syntax validation. A
@@ -560,6 +601,31 @@ bool cmd_sell(PlayerRecord *player, RoomRecords &rooms, SellCommandRuntime &runt
 
 // 0041c43c. Sell or appraise one inventory item at a shop. Stock accounting,
 // limited-item ownership and payout retain their native order and wrap rules.
+std::uint8_t SellItemRuntime::terminateMultipleMatches(std::uint8_t discard, MultipleOptions &options)
+{
+    return terminate_multiple_matches(discard, options, *this);
+}
+
+bool SellItemRuntime::itemHasAbility(std::uint32_t ability, const ItemRecord *item)
+{
+    return item_has_ability(ability, 0, item, *this);
+}
+
+void SellItemRuntime::cleanupCurrency(int user, CurrencyRates rates)
+{
+    cleanup_currency(user, *this, rates);
+}
+
+bool SellItemRuntime::removeItemFromInventory(int user, std::uint32_t itemNumber, std::int32_t &uses)
+{
+    return remove_item_from_inventory(user, itemNumber, &uses, nullptr, *this, *this, *this, *this);
+}
+
+bool SellItemRuntime::addLogicalToRoom(ItemRecord *item, std::uint32_t map, std::uint32_t room)
+{
+    return add_logical_to_room(item, map, room, *this, *this);
+}
+
 void sell_item(std::uint32_t shopNumber, const char *query, bool appraiseOnly, MultipleOptions &options,
                const CurrencyNames &currencyNames, SellItemRuntime &runtime, CurrencyRates rates)
 {
@@ -585,20 +651,19 @@ void sell_item(std::uint32_t shopNumber, const char *query, bool appraiseOnly, M
     auto *item = runtime.findItemInInventory(user, query, uses, matchedWords, slot, matchCount, 4);
     if (matchCount > 1)
     {
-        terminate_multiple_matches(0, options, runtime);
+        runtime.terminateMultipleMatches(0, options);
         return;
     }
-    terminate_multiple_matches(1, options, runtime);
+    runtime.terminateMultipleMatches(1, options);
     if (!item)
     {
-        runtime.append("You don't have ");
-        runtime.append(query);
-        runtime.append(" to sell!\r");
+        // One native prf: "You don't have %s to sell!\r".
+        runtime.append("You don't have " + std::string(query) + " to sell!\r");
         runtime.tell_user(user);
         return;
     }
 
-    if ((item_has_ability(0x52, 0, item, runtime) || item_has_ability(0x53, 0, item, runtime)) &&
+    if ((runtime.itemHasAbility(0x52, item) || runtime.itemHasAbility(0x53, item)) &&
         user_is_wearing(user, item->number, runtime))
     {
         std::int32_t copies = 0;
@@ -645,9 +710,8 @@ void sell_item(std::uint32_t shopNumber, const char *query, bool appraiseOnly, M
     }
     if (!recognized)
     {
-        runtime.append("You cannot sell ");
-        runtime.append(item->name);
-        runtime.append(" here.\r");
+        // One native prf: "You cannot sell %s here.\r".
+        runtime.append("You cannot sell " + std::string(item->name) + " here.\r");
         runtime.tell_user(user);
         return;
     }
@@ -679,39 +743,28 @@ void sell_item(std::uint32_t shopNumber, const char *query, bool appraiseOnly, M
     if (appraiseOnly)
     {
         const auto currencyName = proper_currency_name(static_cast<std::int32_t>(payout), 0, currencyNames);
-        runtime.append("You would get ");
-        runtime.append(std::to_string(payout));
-        runtime.append(" ");
-        runtime.append(currencyName);
-        runtime.append(" for your ");
-        runtime.append(item->name);
-        runtime.append(".\r");
+        // One native prf: "You would get %s %s for your %s.\r" with spr("%lu", payout).
+        runtime.append("You would get " + std::to_string(payout) + " " + std::string(currencyName) + " for your " +
+                       std::string(item->name) + ".\r");
         runtime.tell_user(user);
         return;
     }
 
     player->copper += payout;
     runtime.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]");
-    runtime.append("You see ");
-    runtime.append(player->name);
-    runtime.append(" sell a ");
-    runtime.append(item->name);
-    runtime.append(".\r");
+    // One native prf: "You see %s sell a %s.\r".
+    runtime.append("You see " + std::string(player->name) + " sell a " + std::string(item->name) + ".\r");
     runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
 
     const auto currencyName = proper_currency_name(static_cast<std::int32_t>(payout), 0, currencyNames);
-    runtime.append("You sold ");
-    runtime.append(item->name);
-    runtime.append(" for ");
-    runtime.append(std::to_string(payout));
-    runtime.append(" ");
-    runtime.append(currencyName);
-    runtime.append(".\r");
+    // One native prf: "You sold %s for %s %s.\r" with spr("%lu", payout).
+    runtime.append("You sold " + std::string(item->name) + " for " + std::to_string(payout) + " " +
+                   std::string(currencyName) + ".\r");
     runtime.tell_user(user);
-    cleanup_currency(user, runtime, rates);
-    (void)remove_item_from_inventory(user, item->number, &uses, nullptr, runtime, runtime, runtime, runtime);
+    runtime.cleanupCurrency(user, rates);
+    (void)runtime.removeItemFromInventory(user, item->number, uses);
 
-    if (!stockAdjusted || add_logical_to_room(item, player->mapNumber, player->roomNumber, runtime, runtime))
+    if (!stockAdjusted || runtime.addLogicalToRoom(item, player->mapNumber, player->roomNumber))
     {
         return;
     }
@@ -730,6 +783,27 @@ void sell_item(std::uint32_t shopNumber, const char *query, bool appraiseOnly, M
 
 // 0045326b. Remove one or all items from a gang-owned shop. The single-item
 // branch transfers to inventory; ALL drops stock into the current room.
+std::int32_t UnstockCommandRuntime::itemAbilityValue(std::uint32_t ability, std::uint32_t itemNumber)
+{
+    return get_item_ability_value(ability, itemNumber, nullptr, *this);
+}
+
+const ItemRecord *UnstockCommandRuntime::shopItemFromName(const char *query, const ShopRecord *shop, int &matchCount,
+                                                          MultipleOptions &options)
+{
+    return get_shop_item_from_name(query, shop, &matchCount, *this, *this, options, *this);
+}
+
+bool UnstockCommandRuntime::addItemToInventory(int user, ItemRecord *item)
+{
+    return add_item_to_inventory(user, 0, -2, item, *this, *this, *this, *this, *this, *this);
+}
+
+int UnstockCommandRuntime::addItemToRoom(std::uint32_t room, std::uint32_t map, std::uint32_t item)
+{
+    return add_item_to_room(room, map, item, false, 1, *this, *this, *this, *this);
+}
+
 std::uint32_t cmd_unstock(PlayerRecord *player, MultipleOptions &options, UnstockCommandRuntime &runtime)
 {
     if (!player)
@@ -760,6 +834,7 @@ std::uint32_t cmd_unstock(PlayerRecord *player, MultipleOptions &options, Unstoc
     auto *shop = runtime.get_shop_data(room->shopIdAt440);
     if (!shop)
     {
+        // Native hazard: the DLL reads the shop type through the null pointer.
         return 1;
     }
     if (shop->typeAtCC != 11)
@@ -773,7 +848,7 @@ std::uint32_t cmd_unstock(PlayerRecord *player, MultipleOptions &options, Unstoc
     bool hasShopKey = false;
     for (const auto itemNumber : player->inventoryItems)
     {
-        if (get_item_ability_value(0xb8, itemNumber, nullptr, runtime) == room->gangShopKeyAbilityValueAt46E)
+        if (runtime.itemAbilityValue(0xb8, itemNumber) == room->gangShopKeyAbilityValueAt46E)
         {
             hasShopKey = true;
         }
@@ -790,11 +865,11 @@ std::uint32_t cmd_unstock(PlayerRecord *player, MultipleOptions &options, Unstoc
     player->movementBlockAt5F6 = 0;
     runtime.rstrin();
 
-    if (runtime.sameas(runtime.argument(1), "all") == 0)
+    // The DLL tests the word as a prefix of "all" (sameto), so "a" and "al" also select the ALL branch.
+    if (runtime.sameto(runtime.argument(1), "all") == 0)
     {
         int matchCount = 0;
-        const auto *found =
-            get_shop_item_from_name(runtime.argument(1), shop, &matchCount, runtime, runtime, options, runtime);
+        const auto *found = runtime.shopItemFromName(runtime.argument(1), shop, matchCount, options);
         bool foundStock = false;
         std::uint16_t lowestStock = 20;
         std::size_t selectedIndex = 0;
@@ -825,21 +900,17 @@ std::uint32_t cmd_unstock(PlayerRecord *player, MultipleOptions &options, Unstoc
         }
 
         bool removed = false;
-        if (foundStock && add_item_to_inventory(user, 0, -2, const_cast<ItemRecord *>(found), runtime, runtime, runtime,
-                                                runtime, runtime, runtime))
+        if (foundStock && runtime.addItemToInventory(user, const_cast<ItemRecord *>(found)))
         {
             removed = true;
             runtime.append(clearLine);
-            runtime.append("You see ");
-            runtime.append(player->name);
-            runtime.append(" remove a ");
-            runtime.append(found->name);
-            runtime.append(" from the shops stock.\r");
+            // One native prf: "You see %s remove a %s from the shops stock.\r".
+            runtime.append("You see " + std::string(player->name) + " remove a " + std::string(found->name) +
+                           " from the shops stock.\r");
             runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
             runtime.append(normalWhite);
-            runtime.append("You remove ");
-            runtime.append(found->name);
-            runtime.append(" from the shops stock.\r");
+            // One native prf: "You remove %s from the shops stock.\r".
+            runtime.append("You remove " + std::string(found->name) + " from the shops stock.\r");
             runtime.tell_user(user);
 
             shop->dirtyAt1DC = 1;
@@ -871,8 +942,7 @@ std::uint32_t cmd_unstock(PlayerRecord *player, MultipleOptions &options, Unstoc
         while (shop->currentStock[index] != 0)
         {
             --shop->currentStock[index];
-            (void)add_item_to_room(room->roomNumber, room->mapNumber, itemNumber, false, 1, runtime, runtime, runtime,
-                                   runtime);
+            (void)runtime.addItemToRoom(room->roomNumber, room->mapNumber, itemNumber);
             removedAny = true;
         }
         shop->itemIds[index] = 0;
@@ -883,9 +953,9 @@ std::uint32_t cmd_unstock(PlayerRecord *player, MultipleOptions &options, Unstoc
     {
         runtime.append("You remove all the items from your shop and place them on the floor.\r");
         runtime.tell_user(user);
-        runtime.append("You see ");
-        runtime.append(player->name);
-        runtime.append(" remove all items from the gang shop and place them on the floor.\r");
+        // One native prf: "You see %s remove all items from the gang shop and place them on the floor.\r".
+        runtime.append("You see " + std::string(player->name) +
+                       " remove all items from the gang shop and place them on the floor.\r");
         runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
     }
     else
@@ -899,6 +969,69 @@ std::uint32_t cmd_unstock(PlayerRecord *player, MultipleOptions &options, Unstoc
 
 // 00452b1e. STOCK checks the gang-shop key, then adds an inventory item to the
 // shop's stock list and optionally updates its price and currency.
+bool StockCommandRuntime::itemHasAbilityByNumber(std::uint32_t ability, std::uint32_t itemNumber)
+{
+    return item_has_ability(ability, itemNumber, nullptr, *this);
+}
+
+std::int32_t StockCommandRuntime::itemAbilityValue(std::uint32_t ability, std::uint32_t itemNumber)
+{
+    return get_item_ability_value(ability, itemNumber, nullptr, *this);
+}
+
+bool StockCommandRuntime::itemHasAbility(std::uint32_t ability, const ItemRecord *item)
+{
+    return item_has_ability(ability, 0, item, *this);
+}
+
+const ItemRecord *StockCommandRuntime::findItemInInventory(int user, char *query, std::int32_t &uses,
+                                                           int &matchedWords, std::uint8_t &slot, int &matchCount,
+                                                           std::uint32_t flags, MultipleOptions &options)
+{
+    return find_item_in_inventory(user, query, &uses, &matchedWords, &slot, &matchCount, flags, options, *this);
+}
+
+std::uint8_t StockCommandRuntime::terminateMultipleMatches(std::uint8_t discard, MultipleOptions &options)
+{
+    return terminate_multiple_matches(discard, options, *this);
+}
+
+bool StockCommandRuntime::removeItemFromInventory(int user, std::uint32_t itemNumber, std::int32_t &uses)
+{
+    return remove_item_from_inventory(user, itemNumber, &uses, nullptr, *this, *this, *this,
+                                      static_cast<ItemOwnerRuntime &>(*this));
+}
+
+namespace
+{
+// The imported _atol as STOCK sees it: leading white space, one optional sign, decimal digits accumulated in a
+// DWORD that wraps instead of clamping.
+std::int32_t stockAtol(const char *text)
+{
+    const auto *cursor = reinterpret_cast<const unsigned char *>(text);
+    while (*cursor == ' ' || (*cursor >= 9 && *cursor <= 13))
+    {
+        ++cursor;
+    }
+    const bool negative = *cursor == '-';
+    if (negative || *cursor == '+')
+    {
+        ++cursor;
+    }
+    std::uint32_t bits = 0;
+    while (*cursor >= '0' && *cursor <= '9')
+    {
+        bits = bits * 10u + static_cast<std::uint32_t>(*cursor - '0');
+        ++cursor;
+    }
+    if (negative)
+    {
+        bits = 0u - bits;
+    }
+    return static_cast<std::int32_t>(bits);
+}
+} // namespace
+
 std::uint32_t cmd_stock(PlayerRecord *player, MultipleOptions &options, StockCommandRuntime &runtime)
 {
     std::int32_t hasShopKey = 0;
@@ -907,7 +1040,7 @@ std::uint32_t cmd_stock(PlayerRecord *player, MultipleOptions &options, StockCom
     int priceWasProvided = 0;
     if (!player)
     {
-        return 1;
+        return 0;
     }
 
     player->flagsAt6F4 &= static_cast<std::uint16_t>(~0x0400u);
@@ -948,8 +1081,8 @@ std::uint32_t cmd_stock(PlayerRecord *player, MultipleOptions &options, StockCom
 
     for (const auto itemNumber : player->inventoryItems)
     {
-        if (item_has_ability(0xb8, itemNumber, nullptr, runtime) &&
-            get_item_ability_value(0xb8, itemNumber, nullptr, runtime) == room->gangShopKeyAbilityValueAt46E)
+        if (runtime.itemHasAbilityByNumber(0xb8, itemNumber) &&
+            runtime.itemAbilityValue(0xb8, itemNumber) == room->gangShopKeyAbilityValueAt46E)
         {
             hasShopKey = 1;
         }
@@ -965,9 +1098,9 @@ std::uint32_t cmd_stock(PlayerRecord *player, MultipleOptions &options, StockCom
     player->flagsAt6F4 &= static_cast<std::uint16_t>(~0x0004u);
     player->movementBlockAt5F6 = 0;
     runtime.rstrin();
-    const auto *item = find_item_in_inventory(user, runtime.argument(1), &uses, &matchedWords, &matchedSlot,
-                                              &matchCount, 4, options, runtime);
-    (void)terminate_multiple_matches(1, options, runtime);
+    const auto *item = runtime.findItemInInventory(user, runtime.argument(1), uses, matchedWords, matchedSlot,
+                                                   matchCount, 4, options);
+    (void)runtime.terminateMultipleMatches(1, options);
     if (!item)
     {
         return 1;
@@ -980,7 +1113,7 @@ std::uint32_t cmd_stock(PlayerRecord *player, MultipleOptions &options, StockCom
         runtime.tell_user(user);
         return 1;
     }
-    if ((item_has_ability(0x52, 0, item, runtime) || item_has_ability(0x53, 0, item, runtime)) &&
+    if ((runtime.itemHasAbility(0x52, item) || runtime.itemHasAbility(0x53, item)) &&
         user_is_wearing(user, item->number, runtime))
     {
         int copies = 0;
@@ -999,7 +1132,7 @@ std::uint32_t cmd_stock(PlayerRecord *player, MultipleOptions &options, StockCom
             return 1;
         }
     }
-    if (item_has_ability(100, 0, item, runtime))
+    if (runtime.itemHasAbility(100, item))
     {
         runtime.append(clearAndBrightRed);
         runtime.append("You may not stock that item!\r");
@@ -1049,13 +1182,13 @@ std::uint32_t cmd_stock(PlayerRecord *player, MultipleOptions &options, StockCom
         for (int index = 0; index < 5; ++index)
         {
             const auto &plural = runtime.currencyNames().plural[static_cast<std::size_t>(index)];
-            const auto firstSpace = plural.find(' ');
-            const auto firstWord = plural.substr(0, firstSpace);
-            // The DLL strcpy's this global label into a 22-byte local before
-            // strtok. Its configured fifth currency name can exceed that
-            // buffer; preserve token matching without reproducing stack
-            // corruption (see TODO in the accompanying method notes).
-            const std::string currencyToken(firstWord);
+            // The DLL strcpy's this label into a 22-byte local, calls strtok(local, " ") and compares the LOCAL
+            // (not the token): leading spaces stay and the NUL lands after the first word; a label that is empty
+            // or all spaces is compared unchanged. The configured fifth name can exceed that buffer natively (stack
+            // corruption, see the method notes); the copy here is unbounded.
+            const auto firstNonSpace = plural.find_first_not_of(' ');
+            const auto tokenEnd = firstNonSpace == std::string::npos ? std::string::npos : plural.find(' ', firstNonSpace);
+            const std::string currencyToken(plural.substr(0, tokenEnd));
             if (static_cast<SpellbookSearchPrimitives &>(runtime).sameas(
                     runtime.argument(static_cast<std::size_t>(runtime.argumentCount() - 1)), currencyToken.c_str()) !=
                 0)
@@ -1067,7 +1200,7 @@ std::uint32_t cmd_stock(PlayerRecord *player, MultipleOptions &options, StockCom
         const int lastArgument = runtime.argumentCount() - 1;
         const char *priceArgument =
             runtime.argument(static_cast<std::size_t>(currencyChoice == 5 ? lastArgument : lastArgument - 1));
-        price = static_cast<std::uint16_t>(std::atol(priceArgument));
+        price = static_cast<std::uint16_t>(stockAtol(priceArgument));
         if (price == 0)
         {
             auto &text = static_cast<SpellbookSearchPrimitives &>(runtime);
@@ -1134,18 +1267,14 @@ std::uint32_t cmd_stock(PlayerRecord *player, MultipleOptions &options, StockCom
     else
     {
         runtime.append(normalWhite);
-        runtime.append("You add the ");
-        runtime.append(item->name);
-        runtime.append(" to your shops stock.\r");
+        // One native prf: "You add the %s to your shops stock.\r".
+        runtime.append("You add the " + std::string(item->name) + " to your shops stock.\r");
         runtime.tell_user(user);
-        (void)remove_item_from_inventory(user, item->number, &uses, nullptr, runtime, runtime, runtime,
-                                         static_cast<ItemOwnerRuntime &>(runtime));
+        (void)runtime.removeItemFromInventory(user, item->number, uses);
         runtime.append(clearLine);
-        runtime.append("You see ");
-        runtime.append(player->name);
-        runtime.append(" add a ");
-        runtime.append(item->name);
-        runtime.append(" to the shops stock.\r");
+        // One native prf: "You see %s add a %s to the shops stock.\r".
+        runtime.append("You see " + std::string(player->name) + " add a " + std::string(item->name) +
+                       " to the shops stock.\r");
         runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
     }
     if (slotFound != 0)

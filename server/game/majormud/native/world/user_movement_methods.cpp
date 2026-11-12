@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -53,11 +54,11 @@ template <typename... Args> std::string formatNative(std::string_view format, Ar
     return result;
 }
 
+// prf(prefix); prf("%s\r", text): the text and its line end are one prf in the DLL.
 void appendLine(MoveUserRuntime &runtime, std::string_view prefix, std::string_view text)
 {
     runtime.append(prefix);
-    runtime.append(text);
-    runtime.append("\r");
+    runtime.append(std::string(text) + "\r");
 }
 
 void tellLine(int user, MoveUserRuntime &runtime, std::string_view prefix, std::string_view text)
@@ -83,17 +84,24 @@ void displayMovedRoom(int user, std::uint32_t direction, MoveUserRuntime &runtim
                                    static_cast<int>(kOppositeDirection[direction]));
 }
 
+// One room line of a movement message, in the DLL's order: the prefix prf (none when empty), then the first
+// argument is built (a player-name lookup for the exits that use it), the text and its line end, and the room is
+// looked up last, just before tell_room.
 void broadcastMessageLine(MoveUserRuntime &runtime, const MessageRecord &message, unsigned line,
-                          std::string_view prefix, std::uint32_t map, std::uint32_t room, int user, int excludedUser,
-                          const std::string &firstArgument, const char *secondArgument = nullptr,
-                          bool doubleCarriageReturn = false)
+                          std::string_view prefix, std::uint32_t map, const std::function<std::uint32_t()> &roomOf,
+                          int user, int excludedUser, const std::function<std::string()> &firstArgumentOf,
+                          const char *secondArgument = nullptr, bool doubleCarriageReturn = false)
 {
     const auto text = message_line(message, line);
     if (text.empty())
     {
         return;
     }
-    runtime.append(prefix);
+    if (!prefix.empty())
+    {
+        runtime.append(prefix);
+    }
+    const auto firstArgument = firstArgumentOf();
     if (secondArgument)
     {
         runtime.append(formatNative(text, firstArgument.c_str(), secondArgument));
@@ -103,7 +111,17 @@ void broadcastMessageLine(MoveUserRuntime &runtime, const MessageRecord &message
         runtime.append(formatNative(text, firstArgument.c_str()));
     }
     runtime.append(doubleCarriageReturn ? "\r\r" : "\r");
-    runtime.tell_room(map, room, user, excludedUser, 0, 1, 1, 0xff);
+    runtime.tell_room(map, roomOf(), user, excludedUser, 0, 1, 1, 0xff);
+}
+
+std::function<std::uint32_t()> fixedRoom(std::uint32_t room)
+{
+    return [room] { return room; };
+}
+
+std::function<std::string()> fixedText(std::string text)
+{
+    return [text] { return text; };
 }
 
 void tellDraggingUser(int mover, std::uint32_t direction, MovementModeState &movement, MoveUserRuntime &runtime,
@@ -526,19 +544,24 @@ std::uint8_t move_user(int user, std::uint32_t direction, int mode, MovementMode
             setPlayerDestination(movement.draggingUser, room->exitRooms[direction]);
         }
 
-        const auto name = typeTenFormatting ? yellowGreenPlayerName(get_player_name(user, runtime))
-                                            : greenPlayerName(get_player_name(user, runtime));
+        // The name is looked up for each line; the destination line names the player's own room.
+        const auto name = [&]
+        {
+            return typeTenFormatting ? yellowGreenPlayerName(get_player_name(user, runtime))
+                                     : greenPlayerName(get_player_name(user, runtime));
+        };
         const auto sourcePrefix = typeTenFormatting ? kClearLine : kClearBrightYellow;
         const auto destinationPrefix = typeTenFormatting ? kClearGreen : kClearBrightYellow;
 
-        broadcastMessageLine(runtime, movementMessage, 2, sourcePrefix, sourceMap, sourceRoom, user,
+        broadcastMessageLine(runtime, movementMessage, 2, sourcePrefix, sourceMap, fixedRoom(sourceRoom), user,
                              movement.draggingUser, name, dragSuffix.c_str());
         if (typeTenFormatting)
         {
             runtime.clrprf();
         }
-        broadcastMessageLine(runtime, movementMessage, 3, destinationPrefix, sourceMap, get_player_room(user, runtime),
-                             user, movement.draggingUser, name, dragSuffix.c_str());
+        broadcastMessageLine(runtime, movementMessage, 3, destinationPrefix, sourceMap,
+                             [&] { return player->roomNumber; }, user, movement.draggingUser, name,
+                             dragSuffix.c_str());
         if (typeTenFormatting)
         {
             runtime.clrprf();
@@ -628,11 +651,12 @@ std::uint8_t move_user(int user, std::uint32_t direction, int mode, MovementMode
             message = messages.get_message_data(room->exitVisibilityAt3B0[direction]);
             if (message)
             {
-                const auto name = greenPlayerName(player->name);
-                broadcastMessageLine(runtime, *message, 2, kClearBrightYellow, sourceMap, sourceRoom, user, -1, name,
-                                     direction_name(direction));
-                broadcastMessageLine(runtime, *message, 3, kClearBrightYellow, sourceMap, room->exitRooms[direction],
-                                     user, movement.draggingUser, name, direction_name(kOppositeDirection[direction]));
+                const auto name = fixedText(greenPlayerName(player->name));
+                broadcastMessageLine(runtime, *message, 2, kClearBrightYellow, sourceMap, fixedRoom(sourceRoom), user,
+                                     -1, name, direction_name(direction));
+                broadcastMessageLine(runtime, *message, 3, kClearBrightYellow, sourceMap,
+                                     fixedRoom(room->exitRooms[direction]), user, movement.draggingUser, name,
+                                     direction_name(kOppositeDirection[direction]));
             }
 
             moved = 1;
@@ -669,9 +693,8 @@ std::uint8_t move_user(int user, std::uint32_t direction, int mode, MovementMode
         }
         if (!message_line(*message, 2).empty())
         {
-            const auto name = greenPlayerName(player->name);
-            broadcastMessageLine(runtime, *message, 2, kClearBrightYellow, player->mapNumber, player->roomNumber, user,
-                                 -1, name);
+            broadcastMessageLine(runtime, *message, 2, kClearBrightYellow, player->mapNumber,
+                                 fixedRoom(player->roomNumber), user, -1, fixedText(greenPlayerName(player->name)));
         }
         break;
     }
@@ -733,11 +756,13 @@ std::uint8_t move_user(int user, std::uint32_t direction, int mode, MovementMode
             setPlayerDestination(movement.draggingUser, room->exitRooms[direction]);
         }
         {
-            const auto name = greenPlayerName(get_player_name(user, runtime));
-            broadcastMessageLine(runtime, *message, 2, kClearBrightYellow, sourceMap, sourceRoom, user,
+            // The name is looked up for each line and the destination room after the arrival text.
+            const auto name = [&] { return greenPlayerName(get_player_name(user, runtime)); };
+            broadcastMessageLine(runtime, *message, 2, kClearBrightYellow, sourceMap, fixedRoom(sourceRoom), user,
                                  movement.draggingUser, name, dragSuffix.c_str());
-            broadcastMessageLine(runtime, *message, 3, kClearBrightYellow, sourceMap, get_player_room(user, runtime),
-                                 user, movement.draggingUser, name, dragSuffix.c_str());
+            broadcastMessageLine(runtime, *message, 3, kClearBrightYellow, sourceMap,
+                                 [&] { return get_player_room(user, runtime); }, user, movement.draggingUser, name,
+                                 dragSuffix.c_str());
         }
         if (!message_line(*message, 1).empty())
         {
@@ -825,10 +850,11 @@ std::uint8_t move_user(int user, std::uint32_t direction, int mode, MovementMode
         message = messages.get_message_data(room->exitVisibilityAt3B0[direction]);
         if (message)
         {
-            const auto name = greenPlayerName(player->name);
-            broadcastMessageLine(runtime, *message, 2, kClearBrightYellow, sourceMap, sourceRoom, user, -1, name);
-            broadcastMessageLine(runtime, *message, 3, kClearBrightYellow, sourceMap, room->exitRooms[direction], user,
-                                 movement.draggingUser, name);
+            const auto name = fixedText(greenPlayerName(player->name));
+            broadcastMessageLine(runtime, *message, 2, kClearBrightYellow, sourceMap, fixedRoom(sourceRoom), user, -1,
+                                 name);
+            broadcastMessageLine(runtime, *message, 3, kClearBrightYellow, sourceMap,
+                                 fixedRoom(room->exitRooms[direction]), user, movement.draggingUser, name);
         }
 
         static_cast<void>(user_allowed_in_room(user, room->exitRooms[direction], destinationMap, room->roomType, false,
@@ -1023,9 +1049,9 @@ std::uint8_t move_user(int user, std::uint32_t direction, int mode, MovementMode
                     }
                     if (!message_line(*message, 2).empty())
                     {
-                        const auto name = formatNative("%s", player->name);
-                        broadcastMessageLine(runtime, *message, 2, kClearLine, player->mapNumber, player->roomNumber,
-                                             user, -1, name);
+                        broadcastMessageLine(runtime, *message, 2, kClearLine, player->mapNumber,
+                                             fixedRoom(player->roomNumber), user, -1,
+                                             fixedText(formatNative("%s", player->name)));
                     }
                 }
             }
@@ -1064,9 +1090,8 @@ std::uint8_t move_user(int user, std::uint32_t direction, int mode, MovementMode
         }
         if (!message_line(*message, 2).empty())
         {
-            const auto name = formatNative("%s", player->name);
-            broadcastMessageLine(runtime, *message, 2, kClearLine, player->mapNumber, player->roomNumber, user, -1,
-                                 name);
+            broadcastMessageLine(runtime, *message, 2, kClearLine, player->mapNumber, fixedRoom(player->roomNumber),
+                                 user, -1, fixedText(formatNative("%s", player->name)));
         }
         break;
     }
@@ -1093,9 +1118,10 @@ std::uint8_t move_user(int user, std::uint32_t direction, int mode, MovementMode
         message = messages.get_message_data(room->exitMessages[direction]);
         if (message)
         {
-            const auto name = greenPlayerName(player->name);
-            broadcastMessageLine(runtime, *message, 2, {}, sourceMap, sourceRoom, user, -1, name, nullptr, true);
-            broadcastMessageLine(runtime, *message, 3, {}, sourceMap, room->exitRooms[direction], user,
+            const auto name = fixedText(greenPlayerName(player->name));
+            broadcastMessageLine(runtime, *message, 2, {}, sourceMap, fixedRoom(sourceRoom), user, -1, name, nullptr,
+                                 true);
+            broadcastMessageLine(runtime, *message, 3, {}, sourceMap, fixedRoom(room->exitRooms[direction]), user,
                                  movement.draggingUser, name, nullptr, true);
         }
 

@@ -35,6 +35,23 @@ void read_bulletin(std::FILE *file, SysopBulletinBuffer &buffer)
     std::fread(buffer.body.data(), 1, sysopBulletinBodyBytes, file);
 }
 
+// The DLL keeps the body (0x781 bytes) directly before the subject with no terminator between them, so a body
+// that fills its 0x781 bytes runs on into the subject wherever it is read as a string.
+bool bodyIsFull(const SysopBulletinBuffer &buffer)
+{
+    return std::strlen(buffer.body.data()) == sysopBulletinBodyBytes;
+}
+
+std::string nativeBodyText(const SysopBulletinBuffer &buffer)
+{
+    std::string text(buffer.body.data());
+    if (bodyIsFull(buffer))
+    {
+        text += buffer.subject.data();
+    }
+    return text;
+}
+
 } // namespace
 
 // 0046bfb9 (FUN_0046bfb9).
@@ -76,11 +93,10 @@ void display_sysop_bulletin(SysopBulletinBuffer &buffer, SysopBulletinRuntime &r
     read_bulletin(file, buffer);
     std::fclose(file);
 
+    // Three prf calls: the colour marker, "%s\r" with the subject and "%s\r" with the body.
     runtime.append(bulletinWhite);
-    runtime.append(buffer.subject.data());
-    runtime.append("\r");
-    runtime.append(buffer.body.data());
-    runtime.append("\r");
+    runtime.append(std::string(buffer.subject.data()) + "\r");
+    runtime.append(nativeBodyText(buffer) + "\r");
     runtime.tell_user(runtime.currentUser());
 }
 
@@ -95,12 +111,21 @@ bool sysop_bulletin_done(std::int16_t cancelled, SysopBulletinBuffer &buffer, Sy
     {
         if (auto *file = open_file(path, "wt"))
         {
+            // The carriage-return scan runs to the first NUL, so a full body converts the subject too.
+            const bool full = bodyIsFull(buffer);
             auto *end = buffer.body.data() + std::strlen(buffer.body.data());
             std::replace(buffer.body.data(), end, '\r', '\n');
+            if (full)
+            {
+                auto *subject = buffer.subject.data();
+                std::replace(subject, subject + std::strlen(subject), '\r', '\n');
+            }
+            const auto text = nativeBodyText(buffer);
 
             std::fprintf(file, "%s\n", buffer.subject.data());
-            const bool alreadyEndsInNewline = end != buffer.body.data() && end[-1] == '\n';
-            std::fprintf(file, "%s%s\n", buffer.body.data(), alreadyEndsInNewline ? "" : "\n");
+            // An empty body makes the DLL test the host byte before the VDA buffer; it is treated as not a newline.
+            const bool alreadyEndsInNewline = !text.empty() && text.back() == '\n';
+            std::fprintf(file, "%s%s\n", text.c_str(), alreadyEndsInNewline ? "" : "\n");
             std::fclose(file);
         }
     }
@@ -147,9 +172,7 @@ bool sysop_ini_editor_done(std::int16_t cancelled, SysopIniEditorRuntime &runtim
             auto *body = runtime.editorBuffer();
             auto *end = body + std::strlen(body);
             std::replace(body, end, '\r', '\n');
-            // TODO: fix after compatibility validation: the DLL reads
-            // body[-1] when the editor buffer is empty. The empty case here
-            // uses the apparent intended extra blank line.
+            // An empty buffer makes the DLL test the host byte before it; it is treated as not a newline.
             const bool alreadyEndsInNewline = end != body && end[-1] == '\n';
             std::fprintf(file, "%s%s\n", body, alreadyEndsInNewline ? "" : "\n");
             std::fclose(file);
@@ -189,8 +212,9 @@ void edit_sysop_ini(SysopIniEditorRuntime &runtime, const std::filesystem::path 
         body[0] = '\0';
     }
 
-    const auto displayName = path.string();
-    runtime.beginFileEditor(body, bodyBytes, 0x28, displayName.c_str(),
+    // The DLL copies the literal file name to 0049c821 for the editor title, whatever file it opened.
+    static constexpr char displayName[] = "wccmmud.ini";
+    runtime.beginFileEditor(body, bodyBytes, 0x28, displayName,
                             [&runtime, path](std::int16_t cancelled)
                             { return sysop_ini_editor_done(cancelled, runtime, path); });
 }

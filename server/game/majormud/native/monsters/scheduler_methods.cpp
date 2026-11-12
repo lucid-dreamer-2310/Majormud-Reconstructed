@@ -117,6 +117,44 @@ void fast_update_characters(CharacterUpdateRuntime &runtime)
 void medium_update_character(int user, bool castRoomSpellThisPass, MessageCache &messages, RecordDatabase &database,
                              MediumCharacterRuntime &runtime)
 {
+    class Children final : public MediumTickChildren
+    {
+        public:
+            Children(MessageCache &messages, RecordDatabase &database, MediumCharacterRuntime &runtime)
+                : m_messages(messages), m_database(database), m_runtime(runtime)
+            {
+            }
+            const MessageRecord *messageData(std::uint32_t number) override
+            {
+                return m_messages.get_message_data(number);
+            }
+            void removeLogicalFromUser(ItemRecord *item, const char *userName) override
+            {
+                remove_logical_from_user(item, userName, m_database, m_runtime);
+            }
+            void routineSpellUpkeep(int user, PlayerRecord *player, const SpellRecord *spell,
+                                    std::int32_t value) override
+            {
+                perform_routine_spell_player_upkeep(user, player, spell, value, m_runtime);
+            }
+            void spellTerminationUpkeep(int user, PlayerRecord *player, const SpellRecord *spell,
+                                        std::int32_t value) override
+            {
+                perform_spell_termination_player_upkeep(user, player, spell, value, true, m_runtime);
+            }
+
+        private:
+            MessageCache &m_messages;
+            RecordDatabase &m_database;
+            MediumCharacterRuntime &m_runtime;
+    };
+    Children children(messages, database, runtime);
+    medium_update_character(user, castRoomSpellThisPass, runtime, children);
+}
+
+void medium_update_character(int user, bool castRoomSpellThisPass, MediumCharacterRuntime &runtime,
+                             MediumTickChildren &children)
+{
     auto *player = runtime.get_player(user);
     if (!player)
     {
@@ -150,7 +188,7 @@ void medium_update_character(int user, bool castRoomSpellThisPass, MessageCache 
             {
                 if (item->retainAfterUsesAt42A == 0)
                 {
-                    remove_logical_from_user(item, player->bbsName, database, runtime);
+                    children.removeLogicalFromUser(item, player->bbsName);
                     player->inventoryUses[slot] = -2;
                     player->inventoryItems[slot] = 0;
                     player->carriedItemWeight =
@@ -159,17 +197,14 @@ void medium_update_character(int user, bool castRoomSpellThisPass, MessageCache 
 
                 if (item->destructionMessageAt418 == 0)
                 {
+                    // Four native prf calls: the clear-line prefix, the owner line, then the room line.
                     runtime.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]");
-                    runtime.append(item->name);
-                    runtime.append(" is no longer lit!\r");
+                    runtime.append(std::string(item->name) + " is no longer lit!\r");
                     runtime.tell_user(user);
-                    runtime.append(player->name);
-                    runtime.append("'s ");
-                    runtime.append(item->name);
-                    runtime.append(" just went out.\r");
+                    runtime.append(std::string(player->name) + "'s " + item->name + " just went out.\r");
                     runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
                 }
-                else if (const auto *message = messages.get_message_data(item->destructionMessageAt418))
+                else if (const auto *message = children.messageData(item->destructionMessageAt418))
                 {
                     if (message->line1[0] != '\0')
                     {
@@ -223,19 +258,24 @@ void medium_update_character(int user, bool castRoomSpellThisPass, MessageCache 
             continue;
         }
         --player->activeSpellRounds[slot];
-        perform_routine_spell_player_upkeep(user, player, spell, player->activeSpellValues[slot], runtime);
+        children.routineSpellUpkeep(user, player, spell, player->activeSpellValues[slot]);
         if (player->activeSpellRounds[slot] == 0)
         {
             const auto value = player->activeSpellValues[slot];
             player->activeSpells[slot] = 0;
             player->activeSpellValues[slot] = 0;
-            perform_spell_termination_player_upkeep(user, player, spell, value, true, runtime);
+            children.spellTerminationUpkeep(user, player, spell, value);
         }
         if (runtime.checkKillUser(*player, user))
         {
             return;
         }
     }
+}
+
+void SlowCharacterRuntime::knockPlayerDown(PlayerRecord &player)
+{
+    knock_player_down(-1, &player, *this, *this);
 }
 
 // 004221ad. This is the per-player slow tick: poison/death, HP and mana
@@ -269,7 +309,7 @@ void slow_update_character(int user, SlowCharacterRuntime &runtime)
         if (wasConscious && player->healthAtB0 < 0)
         {
             // 00422264 passes -1 and this record to 0043c91d, including its colour controls.
-            knock_player_down(-1, player, runtime, runtime);
+            runtime.knockPlayerDown(*player);
         }
         if (runtime.checkKillUser(*player, user))
         {
@@ -395,8 +435,9 @@ void slow_update_character(int user, SlowCharacterRuntime &runtime)
         host.moduleAt18 = runtime.gameModule();
         if (!runtime.suppressDepartureBroadcast(user))
         {
-            runtime.append(player->name);
-            runtime.append(" just left the Realm.\r");
+            // Two native prf calls: the clear-line prefix, then "%s just left the Realm.\r".
+            runtime.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]");
+            runtime.append(std::string(player->name) + " just left the Realm.\r");
             runtime.tellGame(user, 1, 1, 0xff);
         }
         runtime.rebuildUserIndex();

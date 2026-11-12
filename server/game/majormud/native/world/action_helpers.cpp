@@ -57,22 +57,29 @@ void clearActionMovementState(PlayerRecord &player)
 std::string substitutedActionText(const char *source, const PlayerRecord &actor, int user, const char *extra,
                                   ActionCommandRuntime &runtime)
 {
-    return substitute_string(source, actor, user, extra, runtime, runtime, runtime, {}, runtime.experienceTrace());
+    return runtime.substituteActionText(source, actor, user, extra);
 }
 
 void appendLiteralActionText(const char *source, const PlayerRecord &actor, int user, const char *extra,
                              ActionCommandRuntime &runtime)
 {
-    runtime.append(substitutedActionText(source, actor, user, extra, runtime));
-    runtime.append("\r");
+    // prf("%s\r", text): one prf.
+    runtime.append(substitutedActionText(source, actor, user, extra, runtime) + "\r");
 }
 
+// strcpy(recbuf, spr(text, ...)); then the prefixes (colour, line clear); then prf("%s\r", recbuf): the line
+// is built before its prefixes are printed.
 void appendFormattedActionText(const char *source, const PlayerRecord &actor, int user, const char *extra,
-                               std::initializer_list<std::string_view> arguments, ActionCommandRuntime &runtime)
+                               std::initializer_list<std::string_view> arguments, ActionCommandRuntime &runtime,
+                               std::initializer_list<std::string_view> prefixes = {})
 {
     const auto format = substitutedActionText(source, actor, user, extra, runtime);
-    runtime.append(runtime.formatActionText(format, std::vector<std::string_view>(arguments)));
-    runtime.append("\r");
+    const auto line = runtime.formatActionText(format, std::vector<std::string_view>(arguments)) + "\r";
+    for (const auto prefix : prefixes)
+    {
+        runtime.append(prefix);
+    }
+    runtime.append(line);
 }
 
 void appendActionColour(const PlayerRecord &viewer, ActionCommandRuntime &runtime)
@@ -188,7 +195,7 @@ std::uint32_t handle_ljn_actions(const ActionNameIndex &index, ActionTable &tabl
     }
 
     ActionRecord action{};
-    const auto signedFlags = find_mud_action(command, action, index, table, runtime);
+    const auto signedFlags = runtime.findMudAction(command, action, index, table);
 
     if (followingWord)
     {
@@ -241,9 +248,9 @@ std::uint32_t handle_ljn_actions(const ActionNameIndex &index, ActionTable &tabl
     std::uint32_t targetType = 0;
     std::uint32_t auxiliary = 0;
     int matchCount = 0;
-    auto target = find_action_target(actor->roomNumber, actor->mapNumber, runtime.argument(1), &targetType, &auxiliary,
-                                     &matchCount, targetMask, options, runtime);
-    terminate_multiple_matches(1, options, runtime);
+    auto target = runtime.findActionTarget(actor->roomNumber, actor->mapNumber, runtime.argument(1), &targetType,
+                                           &auxiliary, &matchCount, targetMask, options);
+    runtime.terminateMultipleMatches(options);
     if ((targetType & 0x20u) != 0)
     {
         return 0;
@@ -279,14 +286,11 @@ std::uint32_t handle_ljn_actions(const ActionNameIndex &index, ActionTable &tabl
         }
         clearActionMovementState(*actor);
 
-        appendActionColour(*actor, runtime);
         appendFormattedActionText(action.userToUser, *actor, user, targetPlayer->name, {targetPlayer->name, ""},
-                                  runtime);
+                                  runtime, {actionColours[actor->colourModeAt7D0]});
         finishActorAction(user, runtime);
-
-        runtime.append(clearLine);
-        appendActionColour(*targetPlayer, runtime);
-        appendFormattedActionText(action.userToOtherUser, *actor, user, targetPlayer->name, {actor->name, ""}, runtime);
+        appendFormattedActionText(action.userToOtherUser, *actor, user, targetPlayer->name, {actor->name, ""}, runtime,
+                                  {clearLine, actionColours[targetPlayer->colourModeAt7D0]});
         runtime.prfPrompt(static_cast<int>(target));
         runtime.tell_user(static_cast<int>(target));
 
@@ -309,13 +313,11 @@ std::uint32_t handle_ljn_actions(const ActionNameIndex &index, ActionTable &tabl
         }
         clearActionMovementState(*actor);
 
-        appendActionColour(*actor, runtime);
-        appendFormattedActionText(action.monsterToUser, *actor, user, monster->name, {monster->name, ""}, runtime);
+        appendFormattedActionText(action.monsterToUser, *actor, user, monster->name, {monster->name, ""}, runtime,
+                                  {actionColours[actor->colourModeAt7D0]});
         finishActorAction(user, runtime);
-
-        runtime.append(clearLine);
         appendFormattedActionText(action.monsterToRoom, *actor, user, monster->name, {actor->name, monster->name, ""},
-                                  runtime);
+                                  runtime, {clearLine});
         runtime.tell_room(actor->mapNumber, actor->roomNumber, user, -1, 0, 0, 1, 0x0c);
         return 1;
     }
@@ -332,13 +334,11 @@ std::uint32_t handle_ljn_actions(const ActionNameIndex &index, ActionTable &tabl
         }
         clearActionMovementState(*actor);
 
-        appendActionColour(*actor, runtime);
-        appendFormattedActionText(action.floorItemToUser, *actor, user, item->name, {item->name, ""}, runtime);
+        appendFormattedActionText(action.floorItemToUser, *actor, user, item->name, {item->name, ""}, runtime,
+                                  {actionColours[actor->colourModeAt7D0]});
         finishActorAction(user, runtime);
-
-        runtime.append(clearLine);
         appendFormattedActionText(action.floorItemToRoom, *actor, user, item->name, {actor->name, item->name, ""},
-                                  runtime);
+                                  runtime, {clearLine});
         runtime.tell_room(actor->mapNumber, actor->roomNumber, user, -1, 0, 0, 1, 0x0c);
         return 1;
     }
@@ -355,19 +355,42 @@ std::uint32_t handle_ljn_actions(const ActionNameIndex &index, ActionTable &tabl
         }
         clearActionMovementState(*actor);
 
-        appendActionColour(*actor, runtime);
-        appendFormattedActionText(action.inventoryToUser, *actor, user, item->name, {item->name, ""}, runtime);
+        appendFormattedActionText(action.inventoryToUser, *actor, user, item->name, {item->name, ""}, runtime,
+                                  {actionColours[actor->colourModeAt7D0]});
         finishActorAction(user, runtime);
-
-        runtime.append(clearLine);
         appendFormattedActionText(action.inventoryToRoom, *actor, user, item->name,
-                                  {actor->name, possessive_pronoun(user, runtime), item->name, ""}, runtime);
+                                  {actor->name, possessive_pronoun(user, runtime), item->name, ""}, runtime,
+                                  {clearLine});
         runtime.tell_room(actor->mapNumber, actor->roomNumber, user, -1, 0, 0, 1, 0x0c);
         return 1;
     }
     default:
         return 0;
     }
+}
+
+std::int32_t ActionCommandRuntime::findMudAction(const char *query, ActionRecord &destination,
+                                                 const ActionNameIndex &index, ActionTable &table)
+{
+    return find_mud_action(query, destination, index, table, *this);
+}
+
+std::uint32_t ActionCommandRuntime::findActionTarget(std::uint32_t room, std::uint32_t map, char *query,
+                                                     std::uint32_t *targetType, std::uint32_t *auxiliary,
+                                                     int *matchCount, std::uint32_t flags, MultipleOptions &options)
+{
+    return find_action_target(room, map, query, targetType, auxiliary, matchCount, flags, options, *this);
+}
+
+void ActionCommandRuntime::terminateMultipleMatches(MultipleOptions &options)
+{
+    terminate_multiple_matches(1, options, *this);
+}
+
+std::string ActionCommandRuntime::substituteActionText(const char *source, const PlayerRecord &actor, int user,
+                                                       const char *extra)
+{
+    return substitute_string(source, actor, user, extra, *this, *this, *this, {}, experienceTrace());
 }
 
 // 0046cd17: fixed special-command text block 1510 (0x5e6).

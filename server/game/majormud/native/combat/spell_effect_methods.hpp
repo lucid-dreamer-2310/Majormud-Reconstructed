@@ -58,6 +58,14 @@ class MonsterRoomDurationRuntime : public GameSessions,
                                    public UserAbilities,
                                    public MonsterSpellSuccessRuntime
 {
+    public:
+        // Verified child 00425ea6, separable so a check can record it; the default calls the production method.
+        virtual int addCastSpellToUser(int user, std::uint32_t spellNumber, std::int16_t rounds, std::int32_t value,
+                                       const SpellRecord *spell, const MonsterRecord *caster, bool replaceWithStronger)
+        {
+            return monster_add_cast_spell_to_user(user, spellNumber, rounds, value, spell, caster, replaceWithStronger,
+                                                  *this, *this);
+        }
 };
 
 bool monster_add_duration_spell_to_room(const SpellRecord *spell, std::int32_t baseValue, const MonsterRecord *caster,
@@ -75,10 +83,53 @@ class CastSpellApplicationRuntime : public RandomSource, public UserAbilities, p
                                          const PlayerRecord *caster, const char *targetName, std::int32_t value) = 0;
 };
 
+int add_cast_spell_to_user(int targetUser, std::uint32_t spellNumber, std::int32_t rounds, std::int32_t value,
+                           const SpellRecord *spell, int casterUser, const PlayerRecord *caster, bool replaceExisting,
+                           PlayerRecords &players, CastSpellApplicationRuntime &runtime);
+int add_cast_spell_to_monster(std::uint32_t monsterNumber, std::uint32_t spellNumber, std::int32_t rounds,
+                              std::int32_t value, const SpellRecord *spell, int casterUser, const PlayerRecord *caster,
+                              MonsterRecords &monsters, CastSpellApplicationRuntime &runtime);
+
 class DurationSpellRuntime : public TargetValidationRuntime, public CastSpellApplicationRuntime
 {
     public:
         virtual bool debugSpellApplications(int casterUser) const = 0;
+        // Children of add_duration_spell_to_room, separable so a check can record them; the defaults call the
+        // production methods.
+        virtual bool validTarget(const SpellRecord *spell, const PlayerRecord *caster, const PlayerRecord *target,
+                                 int casterUser, int targetUser, bool *givesEvil)
+        {
+            return is_valid_target(spell, caster, target, casterUser, targetUser, givesEvil, *this);
+        }
+        virtual bool validMonsterTarget(const SpellRecord *spell, const PlayerRecord *caster,
+                                        std::uint32_t monsterNumber, bool *ownedByOther)
+        {
+            return is_valid_monster_target(spell, caster, monsterNumber, ownedByOther, *this);
+        }
+        virtual std::int32_t spellRandomModifier(const SpellRecord &spell, const PlayerRecord *player)
+        {
+            return get_spell_random_modifier(spell, player, static_cast<UserAbilities &>(*this));
+        }
+        virtual std::int32_t monsterAbilityValue(std::uint32_t ability, std::uint32_t monsterNumber)
+        {
+            return get_monster_ability_value(ability, monsterNumber, nullptr, nullptr, *this, *this, *this);
+        }
+        virtual int addCastSpellToUser(int targetUser, std::uint32_t spellNumber, std::int32_t rounds,
+                                       std::int32_t value, const SpellRecord *spell, int casterUser,
+                                       const PlayerRecord *caster, bool replaceExisting)
+        {
+            return add_cast_spell_to_user(targetUser, spellNumber, rounds, value, spell, casterUser, caster,
+                                          replaceExisting, static_cast<TargetValidationRuntime &>(*this),
+                                          static_cast<CastSpellApplicationRuntime &>(*this));
+        }
+        virtual int addCastSpellToMonster(std::uint32_t monsterNumber, std::uint32_t spellNumber, std::int32_t rounds,
+                                          std::int32_t value, const SpellRecord *spell, int casterUser,
+                                          const PlayerRecord *caster)
+        {
+            return add_cast_spell_to_monster(monsterNumber, spellNumber, rounds, value, spell, casterUser, caster,
+                                             static_cast<TargetValidationRuntime &>(*this),
+                                             static_cast<CastSpellApplicationRuntime &>(*this));
+        }
 };
 
 void add_duration_spell_to_room(const SpellRecord *spell, std::int32_t baseValue, int casterUser,
@@ -92,6 +143,10 @@ class PlayerSpellTerminationRuntime
                                           bool expired) = 0;
 };
 
+class RoomCastRuntime;
+void apply_room_spell_ability_to_user(int user, PlayerRecord &player, const SpellRecord &spell, int abilitySlot,
+                                      std::int32_t value, RoomCastRuntime &runtime);
+
 class RoomCastRuntime : public PlayerRecords,
                         public SpellRecords,
                         public ItemRecords,
@@ -101,6 +156,21 @@ class RoomCastRuntime : public PlayerRecords,
                         public PlayerSpellTerminationRuntime
 {
     public:
+        // Children of room_cast_on_user, separable so a check can record them; the defaults call the production
+        // methods (0043e3db, 0043f608 and the draft 00474811).
+        virtual bool wornItemHasAbility(const PlayerRecord *player, std::uint16_t spellNumber)
+        {
+            return worn_item_has_ability(player, spellNumber, *this);
+        }
+        virtual std::int32_t spellRandomModifier(const SpellRecord &spell, const PlayerRecord *player)
+        {
+            return get_spell_random_modifier(spell, player, *this);
+        }
+        virtual void applyRoomSpellAbility(int user, PlayerRecord &player, const SpellRecord &spell, int abilitySlot,
+                                           std::int32_t value)
+        {
+            apply_room_spell_ability_to_user(user, player, spell, abilitySlot, value, *this);
+        }
         virtual bool userHasAbility(std::uint32_t ability, int user, const PlayerRecord *player) = 0;
         virtual bool roomAbilityDiagnostics(int user) const = 0;
         virtual void traceRoomAbility(int user, std::uint16_t ability, std::int32_t value) = 0;
@@ -169,6 +239,13 @@ class RoomMonsterCastRuntime : public MonsterRecords,
         virtual void setRoomMonsterAbilityApplied(bool applied) = 0;
         virtual bool checkKillMonster(MonsterRecord &monster, int killerUser) = 0;
         virtual void killAutocombatAgainstMonster(std::uint32_t monsterNumber) = 0;
+        // Verified children, separable so a check can record them; the defaults call the production methods.
+        virtual std::int32_t monsterAbilityValue(std::uint32_t ability, const MonsterRecord &monster,
+                                                 const KnownMonsterRecord *known);
+        virtual bool monsterHasAbility(std::uint32_t ability, const MonsterRecord &monster,
+                                       const KnownMonsterRecord *known);
+        virtual int addCastSpellToMonster(std::uint32_t monsterNumber, std::uint32_t spellNumber, std::int32_t rounds,
+                                          std::int32_t value, const SpellRecord *spell);
 };
 
 void room_cast_on_monster(std::uint32_t monsterNumber, std::uint16_t spellNumber, RoomMonsterCastRuntime &runtime);

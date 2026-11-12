@@ -1,7 +1,5 @@
 #include "status_display_methods.hpp"
 
-#include "support_methods.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -13,13 +11,18 @@ namespace wccmmud
 namespace
 {
 
-constexpr std::string_view clearReset = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
-                                        "\x1b[[\x1b[0m| \b \b \b]";
-constexpr std::string_view cyan = "\x1b[[\x1b[36m| \b \b \b]";
-constexpr std::string_view cyanSpace = "\x1b[[\x1b[36m| \b \b \b] ";
-constexpr std::string_view brightRed = "\x1b[[\x1b[1;31m| \b \b \b \b]";
-constexpr std::string_view brightRedStar = "\x1b[[\x1b[1;31m| \b \b \b \b]*";
-constexpr std::string_view white = "\x1b[[\x1b[0;37;40m| \b \b \b \b \b]";
+// The DLL's colour table at 00482de9: the status sheet labels are green, the values cyan.
+constexpr const char *clearReset = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
+                                   "\x1b[[\x1b[0m| \b \b \b]";
+constexpr const char *green = "\x1b[[\x1b[32m| \b \b \b]";
+constexpr const char *cyan = "\x1b[[\x1b[36m| \b \b \b]";
+constexpr const char *cyanSpace = "\x1b[[\x1b[36m| \b \b \b] ";
+constexpr const char *statGreen = "\x1b[[\x1b[0;32m| \b \b \b \b]";
+constexpr const char *brightRed = "\x1b[[\x1b[1;31m| \b \b \b \b]";
+constexpr const char *brightRedStar = "\x1b[[\x1b[1;31m| \b \b \b \b]*";
+constexpr const char *brightRedStarCyan = "\x1b[[\x1b[1;31m| \b \b \b \b]*"
+                                          "\x1b[[\x1b[0;36m| \b \b \b \b]";
+constexpr const char *white = "\x1b[[\x1b[0;37;40m| \b \b \b \b \b]";
 
 template <typename... Args> void appendFormat(BufferedGameOutput &output, const char *format, Args... args)
 {
@@ -34,28 +37,36 @@ std::string bounded(const char *text, std::size_t capacity)
     return std::string(text, end);
 }
 
+// One native spr("%s %s", first, last).
 std::string fullName(const PlayerRecord &player)
 {
-    const auto first = bounded(player.characterName.first, sizeof player.characterName.first);
-    const auto last = bounded(player.characterName.last, sizeof player.characterName.last);
-    return last.empty() ? first : first + " " + last;
+    return bounded(player.characterName.first, sizeof player.characterName.first) + " " +
+           bounded(player.characterName.last, sizeof player.characterName.last);
 }
 
 std::string experienceText(const PlayerRecord &player)
 {
+    std::array<char, 32> text{};
     if (player.experienceBillions == 0)
     {
-        return std::to_string(player.experienceRemainder);
+        std::snprintf(text.data(), text.size(), "%lu", static_cast<unsigned long>(player.experienceRemainder));
     }
-    std::array<char, 32> text{};
-    std::snprintf(text.data(), text.size(), "%lu%09lu", static_cast<unsigned long>(player.experienceBillions),
-                  static_cast<unsigned long>(player.experienceRemainder));
+    else
+    {
+        std::snprintf(text.data(), text.size(), "%lu%09lu", static_cast<unsigned long>(player.experienceBillions),
+                      static_cast<unsigned long>(player.experienceRemainder));
+    }
     return text.data();
 }
 
-std::string_view statPrefix(std::uint16_t effective, std::uint16_t base)
+const char *statPrefix(std::uint16_t effective, std::uint16_t base)
 {
     return effective == base ? cyanSpace : brightRedStar;
+}
+
+int word(std::uint16_t value)
+{
+    return static_cast<std::int16_t>(value);
 }
 
 } // namespace
@@ -76,122 +87,71 @@ void show_status(int playerUser, MessageCache &messages, RecordDatabase &databas
     }
     if ((player->flagsAt7D4 & 0x2000u) == 0)
     {
-        restructure_experience(player);
+        runtime.restructureExperience(*player);
     }
 
-    const auto name = fullName(*player);
-    const std::string race = get_race_name(player->raceId, database);
-    const std::string className = get_class_name(player->classId, database);
-    const auto experience = experienceText(*player);
-
     runtime.append(clearReset);
-    appendFormat(runtime, "%.*sName: %.*s%-29.29s    %.*sLives/CP:  %.*s%5d/%-5d\r", static_cast<int>(cyan.size()),
-                 cyan.data(), static_cast<int>(cyan.size()), cyan.data(), name.c_str(), static_cast<int>(cyan.size()),
-                 cyan.data(), static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(static_cast<std::int16_t>(player->livesRemaining)),
-                 static_cast<int>(static_cast<std::int16_t>(player->characterPointsAt6E2)));
-    appendFormat(runtime,
-                 "%.*sRace: %.*s%-11.11s %.*sExp: %.*s%-15.15s "
-                 "%.*sPerception:  %.*s%5d\r",
-                 static_cast<int>(cyan.size()), cyan.data(), static_cast<int>(cyan.size()), cyan.data(), race.c_str(),
-                 static_cast<int>(cyan.size()), cyan.data(), static_cast<int>(cyan.size()), cyan.data(),
-                 experience.c_str(), static_cast<int>(cyan.size()), cyan.data(), static_cast<int>(cyan.size()),
-                 cyan.data(), static_cast<int>(static_cast<std::int16_t>(player->perception)));
-    appendFormat(runtime,
-                 "%.*sClass: %.*s%-10.10s %.*sLevel: %.*s%-5u         "
-                 "%.*sStealth:     %.*s%5d\r",
-                 static_cast<int>(cyan.size()), cyan.data(), static_cast<int>(cyan.size()), cyan.data(),
-                 className.c_str(), static_cast<int>(cyan.size()), cyan.data(), static_cast<int>(cyan.size()),
-                 cyan.data(), static_cast<unsigned>(player->level), static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(static_cast<std::int16_t>(player->stealth)));
+    const auto name = fullName(*player);
+    appendFormat(runtime, "%sName: %s%-29.29s    %sLives/CP:  %s%5d/%-5d\r", green, cyan, name.c_str(), green, cyan,
+                 static_cast<int>(player->livesRemaining), word(player->characterPointsAt6E2));
+
+    const auto experience = experienceText(*player);
+    const char *race = runtime.raceName(player->raceId, database);
+    appendFormat(runtime, "%sRace: %s%-11.11s %sExp: %s%-15.15s %sPerception:  %s%5d\r", green, cyan, race, green,
+                 cyan, experience.c_str(), green, cyan, word(player->perception));
+
+    const char *className = runtime.className(player->classId, database);
+    appendFormat(runtime, "%sClass: %s%-10.10s %sLevel: %s%-5u         %sStealth:     %s%5d\r", green, cyan,
+                 className, green, cyan, static_cast<unsigned>(player->level), green, cyan, word(player->stealth));
 
     std::int32_t damageResistance = 0;
-    const auto armour = get_armour_rating(player, damageResistance, runtime, runtime);
-    appendFormat(runtime,
-                 "%.*sHits: %.*s%5d/%-5d %.*sArmour Class: %.*s%3d/%-2d "
-                 "%.*sThievery:    %.*s%5d\r",
-                 static_cast<int>(cyan.size()), cyan.data(), static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(player->healthAtB0),
-                 static_cast<int>(static_cast<std::int16_t>(player->maximumHitPoints)), static_cast<int>(cyan.size()),
-                 cyan.data(), static_cast<int>(cyan.size()), cyan.data(), armour / 10, damageResistance / 10,
-                 static_cast<int>(cyan.size()), cyan.data(), static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(static_cast<std::int16_t>(player->thievery)));
+    const auto armour = runtime.armourRating(*player, damageResistance);
+    appendFormat(runtime, "%sHits: %s%5d/%-5d %sArmour Class: %s%3d/%-2d %sThievery:    %s%5d\r", green, cyan,
+                 static_cast<int>(player->healthAtB0), word(player->maximumHitPoints), green, cyan, armour / 10,
+                 damageResistance / 10, green, cyan, word(player->thievery));
 
-    const auto manaPrefix = user_has_ability(69, -1, player, runtime, runtime, runtime, runtime, runtime)
-                                ? std::string(brightRedStar) + std::string(cyan)
-                                : std::string(cyanSpace);
     if (profession->magicType >= 1 && profession->magicType <= 4)
     {
-        appendFormat(runtime,
-                     "%.*sMana: %s%4d/%-5u %.*sSpellcasting: %.*s%-5d  "
-                     "%.*sTraps:       %.*s%5d\r",
-                     static_cast<int>(cyan.size()), cyan.data(), manaPrefix.c_str(),
-                     static_cast<int>(player->currentMana), static_cast<unsigned>(player->maximumMana),
-                     static_cast<int>(cyan.size()), cyan.data(), static_cast<int>(cyan.size()), cyan.data(),
-                     static_cast<int>(static_cast<std::int16_t>(player->spellCasting)), static_cast<int>(cyan.size()),
-                     cyan.data(), static_cast<int>(cyan.size()), cyan.data(),
-                     static_cast<int>(static_cast<std::int16_t>(player->traps)));
+        const char *manaPrefix = runtime.userHasAbility(69, *player) ? brightRedStarCyan : cyanSpace;
+        appendFormat(runtime, "%sMana: %s%4d/%-5u %sSpellcasting: %s%-5d  %sTraps:       %s%5d\r", green, manaPrefix,
+                     static_cast<int>(player->currentMana), static_cast<unsigned>(player->maximumMana), green, cyan,
+                     word(player->spellCasting), green, cyan, word(player->traps));
     }
     else if (profession->magicType == 5)
     {
-        appendFormat(runtime,
-                     "%.*sKai:  %s%4d/%-5u                     "
-                     "%.*sTraps:       %.*s%5d\r",
-                     static_cast<int>(cyan.size()), cyan.data(), manaPrefix.c_str(),
-                     static_cast<int>(player->currentMana), static_cast<unsigned>(player->maximumMana),
-                     static_cast<int>(cyan.size()), cyan.data(), static_cast<int>(cyan.size()), cyan.data(),
-                     static_cast<int>(static_cast<std::int16_t>(player->traps)));
+        const char *manaPrefix = runtime.userHasAbility(69, *player) ? brightRedStarCyan : cyanSpace;
+        appendFormat(runtime, "%sKai:  %s%4d/%-5u                      %sTraps:       %s%5d\r", green, manaPrefix,
+                     static_cast<int>(player->currentMana), static_cast<unsigned>(player->maximumMana), green, cyan,
+                     word(player->traps));
     }
     else
     {
-        appendFormat(runtime, "                                       %.*sTraps:       %.*s%5d\r",
-                     static_cast<int>(cyan.size()), cyan.data(), static_cast<int>(cyan.size()), cyan.data(),
-                     static_cast<int>(static_cast<std::int16_t>(player->traps)));
+        appendFormat(runtime, "                                       %sTraps:       %s%5d\r", green, cyan,
+                     word(player->traps));
     }
 
-    appendFormat(runtime, "%.*s                                      Picklocks:   %.*s%5d\r",
-                 static_cast<int>(cyan.size()), cyan.data(), static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(static_cast<std::int16_t>(player->picklocks)));
-    appendFormat(runtime,
-                 "%.*sStrength: %.*s%-5u  %.*sAgility:%.*s%-5u       "
-                 "%.*sTracking:    %.*s%5d\r",
-                 static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(statPrefix(player->effectiveStrength, player->strength).size()),
-                 statPrefix(player->effectiveStrength, player->strength).data(),
-                 static_cast<unsigned>(player->effectiveStrength), static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(statPrefix(player->effectiveAgility, player->agility).size()),
-                 statPrefix(player->effectiveAgility, player->agility).data(),
-                 static_cast<unsigned>(player->effectiveAgility), static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(cyan.size()), cyan.data(), static_cast<int>(player->tracking));
-    appendFormat(runtime,
-                 "%.*sIntellect:%.*s%-5u  %.*sHealth: %.*s%-5u       "
-                 "%.*sMartial Arts:%.*s%5d\r",
-                 static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(statPrefix(player->effectiveIntellect, player->intellect).size()),
-                 statPrefix(player->effectiveIntellect, player->intellect).data(),
-                 static_cast<unsigned>(player->effectiveIntellect), static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(statPrefix(player->effectiveHealth, player->health).size()),
-                 statPrefix(player->effectiveHealth, player->health).data(),
-                 static_cast<unsigned>(player->effectiveHealth), static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(static_cast<std::int16_t>(player->martialArts)));
-    appendFormat(runtime,
-                 "%.*sWillpower:%.*s%-5u  %.*sCharm:  %.*s%-5u       "
-                 "%.*sMagicRes:    %.*s%5u\r",
-                 static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(statPrefix(player->effectiveWillpower, player->willpower).size()),
-                 statPrefix(player->effectiveWillpower, player->willpower).data(),
-                 static_cast<unsigned>(player->effectiveWillpower), static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(statPrefix(player->effectiveCharm, player->charm).size()),
-                 statPrefix(player->effectiveCharm, player->charm).data(),
-                 static_cast<unsigned>(player->effectiveCharm), static_cast<int>(cyan.size()), cyan.data(),
-                 static_cast<int>(cyan.size()), cyan.data(), static_cast<unsigned>(player->magicResistanceCopy));
+    appendFormat(runtime, "%s                                       Picklocks:   %s%5d\r", green, cyan,
+                 word(player->picklocks));
+    appendFormat(runtime, "%sStrength: %s%-5u  %sAgility:%s%-5u       %sTracking:    %s%5d\r", green,
+                 statPrefix(player->effectiveStrength, player->strength),
+                 static_cast<unsigned>(player->effectiveStrength), statGreen,
+                 statPrefix(player->effectiveAgility, player->agility), static_cast<unsigned>(player->effectiveAgility),
+                 statGreen, cyan, static_cast<int>(player->tracking));
+    appendFormat(runtime, "%sIntellect:%s%-5u  %sHealth: %s%-5u       %sMartial Arts:%s%5d\r", green,
+                 statPrefix(player->effectiveIntellect, player->intellect),
+                 static_cast<unsigned>(player->effectiveIntellect), statGreen,
+                 statPrefix(player->effectiveHealth, player->health), static_cast<unsigned>(player->effectiveHealth),
+                 statGreen, cyan, word(player->martialArts));
+    appendFormat(runtime, "%sWillpower:%s%-5u  %sCharm:  %s%-5u       %sMagicRes:    %s%5u\r", green,
+                 statPrefix(player->effectiveWillpower, player->willpower),
+                 static_cast<unsigned>(player->effectiveWillpower), statGreen,
+                 statPrefix(player->effectiveCharm, player->charm), static_cast<unsigned>(player->effectiveCharm),
+                 statGreen, cyan, static_cast<unsigned>(player->magicResistanceCopy));
 
     if (player->spellStateAtBE > 0)
     {
-        runtime.append(brightRed);
-        runtime.append("You are Poisoned!\r");
+        // One native prf("%sYou are Poisoned!\r", brightRed).
+        runtime.append(std::string(brightRed) + "You are Poisoned!\r");
     }
     runtime.append(white);
     if (player->groupRankAt6AC == 1)
@@ -249,12 +209,12 @@ void show_status(int playerUser, MessageCache &messages, RecordDatabase &databas
             {
                 continue;
             }
-            const auto messageNumber = get_spell_ability_value(115, 0, spell, runtime);
+            const auto messageNumber = runtime.spellAbilityValue(115, *spell);
             if (messageNumber == 0)
             {
                 continue;
             }
-            const auto *message = messages.get_message_data(static_cast<std::uint32_t>(messageNumber));
+            const auto *message = runtime.messageData(static_cast<std::uint32_t>(messageNumber), messages);
             if (!message)
             {
                 continue;
@@ -262,8 +222,8 @@ void show_status(int playerUser, MessageCache &messages, RecordDatabase &databas
             const auto line = message_line(*message, 3);
             if (!line.empty())
             {
-                runtime.append(line);
-                runtime.append("\r");
+                // One native prf("%s\r", line).
+                runtime.append(std::string(line) + "\r");
             }
         }
     }

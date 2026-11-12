@@ -73,11 +73,10 @@ bool cmd_gossip(PlayerRecord &player, ChatCommandRuntime &runtime)
     {
         return false;
     }
-    runtime.append(player.name);
-    runtime.append(" gossips: ");
+    // Native prf boundaries: "%s gossips: " then "%s\r".
+    runtime.append(std::string(player.name) + " gossips: ");
     tell_game(-1, 2, false, 0xff, runtime);
-    runtime.append(message);
-    runtime.append("\r");
+    runtime.append(std::string(message) + "\r");
     tell_game(-1, 2, true, 0x0e, runtime);
     return true;
 }
@@ -122,31 +121,16 @@ bool cmd_auction(PlayerRecord &player, ChatCommandRuntime &runtime)
     {
         return false;
     }
-    runtime.append(player.name);
-    runtime.append(" auctions: ");
+    // Native prf boundaries: "%s auctions: " then "%s\r".
+    runtime.append(std::string(player.name) + " auctions: ");
     tell_game(-1, 4, false, 0xff, runtime);
-    runtime.append(message);
-    runtime.append("\r");
+    runtime.append(std::string(message) + "\r");
     tell_game(-1, 4, true, 0x0e, runtime);
     return true;
 }
 
 namespace
 {
-int privateMessageRecipient(char inlinePrefix, PrivateMessageRuntime &runtime)
-{
-    const auto *command = runtime.argument(0);
-    if (command && command[0] == inlinePrefix)
-    {
-        if (command[1] == '\0')
-        {
-            return -3;
-        }
-        return runtime.getUserNumber(command + 1, false);
-    }
-    return runtime.getUserNumber(runtime.argument(1), false);
-}
-
 void tellPrivateStatus(PrivateMessageRuntime &runtime, std::string_view text)
 {
     runtime.append(text);
@@ -155,7 +139,8 @@ void tellPrivateStatus(PrivateMessageRuntime &runtime, std::string_view text)
 } // namespace
 
 // 004571f2. The slash form stores the recipient in argv[0] and the message in
-// argv[1]; the word form uses argv[1] and argv[2].
+// argv[1]; the word form uses argv[1] and argv[2]. A bare "/" is refused
+// before any lookup, so every get_user_number result keeps its own branch.
 bool cmd_whisper(PlayerRecord *player, PlayerRecords &players, PrivateMessageRuntime &runtime)
 {
     if (!player)
@@ -169,12 +154,14 @@ bool cmd_whisper(PlayerRecord *player, PlayerRecords &players, PrivateMessageRun
         return true;
     }
 
-    const int recipient = privateMessageRecipient('/', runtime);
-    if (recipient == -3)
+    const auto *command = runtime.argument(0);
+    if (command[0] == '/' && command[1] == '\0')
     {
-        tellPrivateStatus(runtime, "You have to specify a person to telepath to!\r");
+        tellPrivateStatus(runtime, "You have to specify a person to telepath to.\r");
         return true;
     }
+    const int recipient = command[0] == '/' ? runtime.getUserNumber(command + 1, false)
+                                            : runtime.getUserNumber(runtime.argument(1), false);
     if (recipient == -2)
     {
         return true;
@@ -209,19 +196,18 @@ bool cmd_whisper(PlayerRecord *player, PlayerRecords &players, PrivateMessageRun
         tellPrivateStatus(runtime, "What do you really mean?\r");
         return true;
     }
-    const auto *message = runtime.argument(inlineForm ? 1 : 2);
-    runtime.append(player->name);
-    runtime.append(" telepaths: ");
-    runtime.append(runtime.userColourPrefix(target->colourModeAt7D0));
-    runtime.append(message);
-    runtime.append("\r");
+    // One prf("%s telepaths: %s%s\r") and one prf("--- Telepath Sent to %s ---\r").
+    std::string line(player->name);
+    line += " telepaths: ";
+    line += runtime.userColourPrefix(target->colourModeAt7D0);
+    line += runtime.argument(inlineForm ? 1 : 2);
+    line += '\r';
+    runtime.append(line);
     runtime.prfPrompt(recipient);
     runtime.tell_user(recipient);
 
     runtime.append(privateWhite);
-    runtime.append("--- Telepath Sent to ");
-    runtime.append(target->name);
-    runtime.append(" ---\r");
+    runtime.append(std::string("--- Telepath Sent to ") + target->name + " ---\r");
     runtime.tell_user(sender);
     return true;
 }
@@ -241,12 +227,15 @@ bool cmd_direct_message(PlayerRecord *player, PlayerRecords &players, PrivateMes
         return true;
     }
 
-    const int recipient = privateMessageRecipient('>', runtime);
-    if (recipient == -3)
+    // A bare ">" is refused before any lookup, so every get_user_number result keeps its own branch.
+    const auto *command = runtime.argument(0);
+    if (command[0] == '>' && command[1] == '\0')
     {
         tellPrivateStatus(runtime, "You have to specify a person to direct to.\r");
         return true;
     }
+    const int recipient = command[0] == '>' ? runtime.getUserNumber(command + 1, false)
+                                            : runtime.getUserNumber(runtime.argument(1), false);
     if (recipient == -2)
     {
         return true;
@@ -259,6 +248,7 @@ bool cmd_direct_message(PlayerRecord *player, PlayerRecords &players, PrivateMes
     }
     if ((player->flagsAt6F4 & 0x0100) != 0)
     {
+        runtime.append(directGreen);
         tellPrivateStatus(runtime, "You may not direct any messages right now.\r");
         return true;
     }
@@ -290,9 +280,7 @@ bool cmd_direct_message(PlayerRecord *player, PlayerRecords &players, PrivateMes
     runtime.append(std::string(player->name) + " says (to " + target->name + ") \"" + message + "\"\r");
     runtime.tell_room(player->mapNumber, player->roomNumber, sender, recipient, 0, 1, 1, 0xff);
     runtime.append(privateWhite);
-    runtime.append("--- Message Directed to ");
-    runtime.append(target->name);
-    runtime.append(" ---\r");
+    runtime.append(std::string("--- Message Directed to ") + target->name + " ---\r");
     runtime.tell_user(sender);
     return true;
 }

@@ -212,8 +212,8 @@ void roll_stats(int user, PlayerRecords &players, SpellRecords &spells, RaceReco
         }
     }
     p->sex = runtime.accountSex(user);
-    calculate_secondary_stats(user, 0, players, spells, races, classes, items, dynamic);
-    const auto title = get_class_title(p->classId, p->level, p->sex, classes, blocks, runtime);
+    runtime.rollSecondaryStats(user, players, spells, races, classes, items, dynamic);
+    const auto title = runtime.classTitle(p->classId, p->level, p->sex, classes, blocks);
     // DLL sprintf is unbounded. Fail explicitly on invalid title data instead
     // of overwriting the next fields of the logical player record.
     if (title.size() >= sizeof(p->title))
@@ -221,6 +221,12 @@ void roll_stats(int user, PlayerRecords &players, SpellRecords &spells, RaceReco
         throw std::length_error("Class title exceeds player field");
     }
     std::memcpy(p->title, title.c_str(), title.size() + 1);
+}
+
+void CharacterRuntime::rollSecondaryStats(int user, PlayerRecords &players, SpellRecords &spells, RaceRecords &races,
+                                          ClassRecords &classes, ItemRecords &items, DynamicPlayerStats &dynamic)
+{
+    calculate_secondary_stats(user, 0, players, spells, races, classes, items, dynamic);
 }
 
 // 00436c47: broadcast into adjacent rooms on the supplied map, using the
@@ -464,8 +470,8 @@ bool user_allowed_in_room(int user, std::uint32_t room, std::uint32_t map, std::
 
         if (settings.arenaTransitionsEnabled && previousRoomType == 5 && destination->roomType != 5)
         {
-            kill_autocombat_against(user, combat, runtime, runtime);
-            kill_autocombat(user, true, combat, runtime);
+            runtime.killAutocombatAgainst(user, combat);
+            runtime.killAutocombat(user, true, combat);
         }
 
         if (settings.arenaTransitionsEnabled && destination->roomType == 5 && previousRoomType != 5)
@@ -531,12 +537,15 @@ void knock_player_down(int user, PlayerRecord *player, PlayerRecords &players, R
     player->flagsAt6F4 &= static_cast<std::uint16_t>(~0x0402u);
     player->flagsAt7C8 &= static_cast<std::uint16_t>(~0x0100u);
     player->draggedUser = -1;
+    // Five native prf calls: one combined ANSI string, "%s drops to the ground!",
+    // the bell, the reset ANSI string and the carriage return.
     output.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
                   "\x1b[[\x1b[0;37m| \b \b \b \b]"
                   "\x1b[[\x1b[41m| \b \b \b]");
-    output.append(player->name);
-    output.append(" drops to the ground!\a");
-    output.append("\x1b[[\x1b[40m| \b \b \b]\r");
+    output.append(std::string(player->name) + " drops to the ground!");
+    output.append("\a");
+    output.append("\x1b[[\x1b[40m| \b \b \b]");
+    output.append("\r");
     output.tell_room(player->mapNumber, player->roomNumber, -1, -1, 0, 1, 1, 0xff);
 }
 

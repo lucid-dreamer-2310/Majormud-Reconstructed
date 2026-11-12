@@ -37,6 +37,8 @@ class SysopUserReportRuntime : public BufferedGameOutput
         virtual void setHostSubstate(int user, std::int32_t substate) = 0;
         virtual void prfPrompt(int user) = 0;
         virtual bool sameIn(std::string_view query, std::string_view value) = 0;
+        // 0043cd0a, reached from display_sysop_user_report; the default runs display_next_reported_user.
+        virtual void displayNextReportedUser(int user, SysopUserReportStore &store);
 };
 
 void display_sysop_user_report(int user, std::int32_t mode, const char *filter, SysopUserReportStore &store,

@@ -1,6 +1,7 @@
 #include "use_no_target_methods.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <string>
 
@@ -22,44 +23,110 @@ std::int32_t relockDelay(std::uint32_t value)
     return signedValue < 2 ? 1 : signedValue;
 }
 
-void scheduleRelock(const RoomRecord &room, std::size_t direction, std::uint32_t delay, ExitUpdateQueue &updates,
+// The original indexes each exit array as `base + context * size` with no bound, so a context outside 0..9 reads
+// and writes the room fields that follow (or precede) the array. Offsets outside the record read as zero and are not
+// written: the original would reach the neighbouring cache memory there.
+template <typename Field> std::int64_t exitOffset(std::size_t base, std::int32_t index)
+{
+    const auto offset = static_cast<std::int64_t>(base) + static_cast<std::int64_t>(index) * sizeof(Field);
+    const auto end = offset + static_cast<std::int64_t>(sizeof(Field));
+    return offset >= 0 && end <= static_cast<std::int64_t>(sizeof(RoomRecord)) ? offset : -1;
+}
+
+template <typename Field> Field readExit(const RoomRecord &room, std::size_t base, std::int32_t index)
+{
+    Field value{};
+    const auto offset = exitOffset<Field>(base, index);
+    if (offset >= 0)
+    {
+        std::memcpy(&value, reinterpret_cast<const unsigned char *>(&room) + offset, sizeof(Field));
+    }
+    return value;
+}
+
+template <typename Field> void writeExit(RoomRecord &room, std::size_t base, std::int32_t index, Field value)
+{
+    const auto offset = exitOffset<Field>(base, index);
+    if (offset >= 0)
+    {
+        std::memcpy(reinterpret_cast<unsigned char *>(&room) + offset, &value, sizeof(Field));
+    }
+}
+
+std::uint32_t exitRoom(const RoomRecord &room, std::int32_t exit)
+{
+    return readExit<std::uint32_t>(room, offsetof(RoomRecord, exitRooms), exit);
+}
+std::uint16_t exitType(const RoomRecord &room, std::int32_t exit)
+{
+    return readExit<std::uint16_t>(room, offsetof(RoomRecord, exitTypes), exit);
+}
+std::uint32_t exitParameter(const RoomRecord &room, std::int32_t exit)
+{
+    return readExit<std::uint32_t>(room, offsetof(RoomRecord, exitParameters), exit);
+}
+std::uint16_t exitState(const RoomRecord &room, std::int32_t exit)
+{
+    return readExit<std::uint16_t>(room, offsetof(RoomRecord, exitStates), exit);
+}
+std::uint32_t exitDelay(const RoomRecord &room, std::int32_t exit)
+{
+    return readExit<std::uint32_t>(room, offsetof(RoomRecord, exitVisibilityAt3B0), exit);
+}
+std::uint32_t exitMessage(const RoomRecord &room, std::int32_t exit)
+{
+    return readExit<std::uint32_t>(room, offsetof(RoomRecord, exitMessages), exit);
+}
+
+void scheduleRelock(const RoomRecord &room, std::int32_t direction, std::uint32_t delay, ExitUpdateQueue &updates,
                     UseNoTargetRuntime &runtime)
 {
     add_exit_to_list(room.roomNumber, room.mapNumber, static_cast<std::uint32_t>(direction), relockDelay(delay),
                      updates, runtime);
 }
 
-void mirrorLegacyUnlock(RoomRecord &room, std::size_t direction, ExitUpdateQueue &updates, UseNoTargetRuntime &runtime)
+// The room behind the exit. For a context outside 0..9 the original takes the reverse index from the direction-name
+// pointers that follow its opposite-direction table and reads far outside the loaded room; the C++ stops after the
+// lookup.
+RoomRecord *mirrorRoom(const RoomRecord &room, std::int32_t direction, std::size_t &reverse,
+                       UseNoTargetRuntime &runtime)
 {
-    room.exitStates[direction] = 1;
-    scheduleRelock(room, direction, room.exitMessages[direction], updates, runtime);
+    auto *adjacent = runtime.get_room_data(exitRoom(room, direction), room.mapNumber);
+    if (!adjacent || direction < 0 || direction >= 10)
+    {
+        return nullptr;
+    }
+    reverse = kOppositeDirection[static_cast<std::size_t>(direction)];
+    return adjacent->exitRooms[reverse] == room.roomNumber ? adjacent : nullptr;
+}
 
-    const auto destination = room.exitRooms[direction];
-    const auto map = room.mapNumber;
-    const auto source = room.roomNumber;
-    const auto reverse = kOppositeDirection[direction];
-    auto *adjacent = runtime.get_room_data(destination, map);
-    if (!adjacent || adjacent->exitRooms[reverse] != source || adjacent->exitTypes[reverse] != 2)
+void mirrorLegacyUnlock(RoomRecord &room, std::int32_t direction, ExitUpdateQueue &updates,
+                        UseNoTargetRuntime &runtime)
+{
+    writeExit<std::uint16_t>(room, offsetof(RoomRecord, exitStates), direction, 1);
+    scheduleRelock(room, direction, exitMessage(room, direction), updates, runtime);
+
+    std::size_t reverse = 0;
+    auto *adjacent = mirrorRoom(room, direction, reverse, runtime);
+    if (!adjacent || adjacent->exitTypes[reverse] != 2)
     {
         return;
     }
 
     adjacent->dirty = 1;
     adjacent->exitStates[reverse] = 1;
-    scheduleRelock(*adjacent, reverse, adjacent->exitMessages[reverse], updates, runtime);
+    scheduleRelock(*adjacent, static_cast<std::int32_t>(reverse), adjacent->exitMessages[reverse], updates, runtime);
 }
 
-void mirrorModernUnlock(RoomRecord &room, std::size_t direction, ExitUpdateQueue &updates, UseNoTargetRuntime &runtime)
+void mirrorModernUnlock(RoomRecord &room, std::int32_t direction, ExitUpdateQueue &updates,
+                        UseNoTargetRuntime &runtime)
 {
-    room.exitParameters[direction] = 1;
-    scheduleRelock(room, direction, room.exitVisibilityAt3B0[direction], updates, runtime);
+    writeExit<std::uint32_t>(room, offsetof(RoomRecord, exitParameters), direction, 1);
+    scheduleRelock(room, direction, exitDelay(room, direction), updates, runtime);
 
-    const auto destination = room.exitRooms[direction];
-    const auto map = room.mapNumber;
-    const auto source = room.roomNumber;
-    const auto reverse = kOppositeDirection[direction];
-    auto *adjacent = runtime.get_room_data(destination, map);
-    if (!adjacent || adjacent->exitRooms[reverse] != source)
+    std::size_t reverse = 0;
+    auto *adjacent = mirrorRoom(room, direction, reverse, runtime);
+    if (!adjacent)
     {
         return;
     }
@@ -71,10 +138,28 @@ void mirrorModernUnlock(RoomRecord &room, std::size_t direction, ExitUpdateQueue
 
     adjacent->dirty = 1;
     adjacent->exitParameters[reverse] = 1;
-    scheduleRelock(*adjacent, reverse, adjacent->exitVisibilityAt3B0[reverse], updates, runtime);
+    scheduleRelock(*adjacent, static_cast<std::int32_t>(reverse), adjacent->exitVisibilityAt3B0[reverse], updates,
+                   runtime);
 }
 
 } // namespace
+
+const SpellRecord *UseNoTargetRuntime::findKnownSpell(int user, char *spellName, int *matchedWords, int *matchCount,
+                                                      MultipleOptions &options)
+{
+    return find_spell_in_spellbook(user, spellName, matchedWords, true, matchCount, *this, *this, *this, options,
+                                   *this);
+}
+
+void UseNoTargetRuntime::terminateMultipleMatches(MultipleOptions &options)
+{
+    terminate_multiple_matches(1, options, *this);
+}
+
+bool UseNoTargetRuntime::addSpellToSpellbook(int user, std::uint32_t spellNumber)
+{
+    return add_spell_to_spellbook(user, spellNumber, *this);
+}
 
 // 0044a630. Apply one item's no-target abilities, followed by the key/exit
 // path for type-seven items. Ability 43 returns immediately after its cast.
@@ -126,15 +211,14 @@ bool use_no_target(const ItemRecord *sourceItem, int user, std::int32_t context,
 
             int matchedWords = 0;
             int matchCount = 0;
-            const auto *known = find_spell_in_spellbook(user, spellName.data(), &matchedWords, true, &matchCount,
-                                                        runtime, runtime, runtime, options, runtime);
-            terminate_multiple_matches(1, options, runtime);
+            const auto *known = runtime.findKnownSpell(user, spellName.data(), &matchedWords, &matchCount, options);
+            runtime.terminateMultipleMatches(options);
             if (known && known->number == spellNumber)
             {
                 runtime.append("You realize that you already know this scroll!\r");
             }
-            else if (add_spell_to_spellbook(user, static_cast<std::uint32_t>(static_cast<std::int32_t>(abilityValue)),
-                                            runtime))
+            else if (runtime.addSpellToSpellbook(user,
+                                                 static_cast<std::uint32_t>(static_cast<std::int32_t>(abilityValue))))
             {
                 runtime.append("You read " + std::string(sourceItem->name) + " and learn the spell " +
                                spellName.data() + ".\r");
@@ -201,18 +285,19 @@ bool use_no_target(const ItemRecord *sourceItem, int user, std::int32_t context,
         }
     }
 
-    if (sourceItem->typeAt2F4 == 7 && context >= 0 && context < 10)
+    // The original does not bound the context here: see exitOffset.
+    if (sourceItem->typeAt2F4 == 7)
     {
-        const auto direction = static_cast<std::size_t>(context);
+        const auto direction = context;
         auto *room = runtime.get_room_data(player->roomNumber, player->mapNumber);
-        if (room && room->exitRooms[direction] != 0)
+        if (room && exitRoom(*room, direction) != 0)
         {
-            const auto type = room->exitTypes[direction];
-            if (type == 2 && room->exitParameters[direction] == sourceItem->number)
+            const auto type = exitType(*room, direction);
+            if (type == 2 && exitParameter(*room, direction) == sourceItem->number)
             {
                 used = true;
                 room->dirty = 1;
-                if (room->exitStates[direction] == 2)
+                if (exitState(*room, direction) == 2)
                 {
                     mirrorLegacyUnlock(*room, direction, updates, runtime);
                     runtime.append("You successfully unlocked the door.\r");
@@ -222,19 +307,21 @@ bool use_no_target(const ItemRecord *sourceItem, int user, std::int32_t context,
                     runtime.append("The door was not locked.\r");
                 }
             }
-            else if ((type == 7 || type == 11) && room->exitMessages[direction] == sourceItem->number)
+            else if ((type == 7 || type == 11) && exitMessage(*room, direction) == sourceItem->number)
             {
                 used = true;
                 room->dirty = 1;
-                const auto object = type == 7 ? "door" : "gate";
-                if (room->exitParameters[direction] == 2)
+                if (exitParameter(*room, direction) == 2)
                 {
                     mirrorModernUnlock(*room, direction, updates, runtime);
-                    runtime.append(std::string("You successfully unlocked the ") + object + ".\r");
+                    // The original reads the exit type again for the noun.
+                    runtime.append(std::string("You successfully unlocked the ") +
+                                   (exitType(*room, direction) == 7 ? "door" : "gate") + ".\r");
                 }
                 else
                 {
-                    runtime.append(std::string("The ") + object + " was not locked.\r");
+                    runtime.append(std::string("The ") + (exitType(*room, direction) == 7 ? "door" : "gate") +
+                                   " was not locked.\r");
                 }
             }
             else

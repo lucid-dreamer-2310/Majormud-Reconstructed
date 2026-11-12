@@ -51,7 +51,7 @@ bool remove_item_from_room_slots(std::uint32_t roomNumber, std::uint32_t mapNumb
             const int copies = static_cast<int>(room->visibleItemDuplicatesAt574[slot]) + 1;
             for (int copy = 0; copy < copies; ++copy)
             {
-                remove_logical_from_room(item, mapNumber, roomNumber, owners, ownerRuntime);
+                runtime.removeLogicalFromRoom(item, mapNumber, roomNumber, owners, ownerRuntime);
             }
         }
         room->dirty = 1;
@@ -71,7 +71,7 @@ bool remove_item_from_room_slots(std::uint32_t roomNumber, std::uint32_t mapNumb
             const int copies = static_cast<int>(room->hiddenItemDuplicatesAt596[slot]) + 1;
             for (int copy = 0; copy < copies; ++copy)
             {
-                remove_logical_from_room(item, mapNumber, roomNumber, owners, ownerRuntime);
+                runtime.removeLogicalFromRoom(item, mapNumber, roomNumber, owners, ownerRuntime);
             }
         }
         room->dirty = 1;
@@ -128,9 +128,9 @@ bool transfer_room_currency_and_limited_items(std::uint32_t sourceRoom, std::uin
         const int copies = static_cast<int>(source->visibleItemDuplicatesAt574[slot]) + 1;
         for (int copy = 0; copy < copies; ++copy)
         {
-            remove_logical_from_room(item, mapNumber, sourceRoom, owners, ownerRuntime);
-            dispose_of_item_in_room(destinationRoom, mapNumber, id, source->visibleItemUsesAt4B4[slot], disposal,
-                                    runtime, placement);
+            runtime.removeLogicalFromRoom(item, mapNumber, sourceRoom, owners, ownerRuntime);
+            runtime.disposeOfItemInRoom(destinationRoom, mapNumber, id, source->visibleItemUsesAt4B4[slot], disposal,
+                                        placement);
         }
         source->dirty = 1;
         source->visibleItemIdsAt470[slot] = 0;
@@ -152,9 +152,9 @@ bool transfer_room_currency_and_limited_items(std::uint32_t sourceRoom, std::uin
         const int copies = static_cast<int>(source->hiddenItemDuplicatesAt596[slot]) + 1;
         for (int copy = 0; copy < copies; ++copy)
         {
-            remove_logical_from_room(item, mapNumber, sourceRoom, owners, ownerRuntime);
-            dispose_of_item_in_room(destinationRoom, mapNumber, id, source->hiddenItemUsesAt514[slot], disposal,
-                                    runtime, placement);
+            runtime.removeLogicalFromRoom(item, mapNumber, sourceRoom, owners, ownerRuntime);
+            runtime.disposeOfItemInRoom(destinationRoom, mapNumber, id, source->hiddenItemUsesAt514[slot], disposal,
+                                        placement);
         }
         source->dirty = 1;
         source->hiddenItemIdsAt4D8[slot] = 0;

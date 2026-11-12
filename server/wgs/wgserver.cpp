@@ -270,8 +270,6 @@ Options parseOptions(int argc, char **argv)
     const auto executable = std::filesystem::absolute(argv[0]);
 #ifdef _WIN32
     options.dll = executable.parent_path() / "wccmmud.dll";
-#elif defined(__APPLE__)
-    options.dll = executable.parent_path() / "wccmmud.dylib";
 #else
     options.dll = executable.parent_path() / "wccmmud.so";
 #endif
@@ -433,7 +431,7 @@ bool flushOutput(Client &client)
         const auto remaining = client.pendingOutput.size() - client.pendingOffset;
         const auto chunk = static_cast<int>(
             std::min<std::size_t>(remaining, static_cast<std::size_t>(std::numeric_limits<int>::max())));
-#if defined(_WIN32) || defined(__APPLE__)
+#ifdef _WIN32
         const auto sent = send(client.socket, client.pendingOutput.data() + client.pendingOffset, chunk, 0);
 #else
         const auto sent = send(client.socket, client.pendingOutput.data() + client.pendingOffset, chunk, MSG_NOSIGNAL);
@@ -464,43 +462,14 @@ void submitCurrentLine(Api &api, Client &client)
     client.lineCursor = 0;
 }
 
-void moveInputCursor(Client &client, std::size_t destination)
+void eraseInputLeft(Client &client)
 {
-    destination = std::min(destination, client.line.size());
-    if (destination == client.lineCursor)
+    if (client.line.empty())
     {
         return;
     }
-    const auto distance =
-        destination > client.lineCursor ? destination - client.lineCursor : client.lineCursor - destination;
-    client.pendingOutput += "\x1b[" + std::to_string(distance) + (destination > client.lineCursor ? "C" : "D");
-    client.lineCursor = destination;
-}
-
-void repaintInputTail(Client &client, std::size_t cursor)
-{
-    const auto tail = client.line.substr(cursor);
-    client.pendingOutput += tail;
-    client.pendingOutput += "\x1b[K";
-    if (!tail.empty())
-    {
-        client.pendingOutput += "\x1b[" + std::to_string(tail.size()) + "D";
-    }
-}
-
-void eraseInputLeft(Client &client, bool echo)
-{
-    if (client.lineCursor == 0 || client.line.empty())
-    {
-        return;
-    }
-    --client.lineCursor;
-    client.line.erase(client.lineCursor, 1);
-    if (echo)
-    {
-        client.pendingOutput += "\x1b[D";
-        repaintInputTail(client, client.lineCursor);
-    }
+    client.line.pop_back();
+    client.lineCursor = client.line.size();
 }
 
 void dispatchTerminalStatuses(Api &api, Client &client)
@@ -515,6 +484,21 @@ void dispatchTerminalStatuses(Api &api, Client &client)
 
 void consumeInput(Api &api, Client &client, const char *bytes, int count)
 {
+    // Raw-mode bytes (the character editor and fullscreen character input) go to the game as one run per recv, as
+    // WGSERVER hands a channel's received characters to its input handler before the echo buffer drains.
+    std::string raw;
+    const auto submitRaw = [&]
+    {
+        if (!raw.empty())
+        {
+            // A CR that closed the editor may be followed by its LF in the next receive: do not submit that LF
+            // as an empty line.
+            client.previousWasCarriageReturn = raw.back() == '\r';
+            api.submitBytes(client.sessionId, reinterpret_cast<const std::uint8_t *>(raw.data()),
+                            static_cast<std::uint32_t>(raw.size()));
+            raw.clear();
+        }
+    };
     for (int index = 0; index < count; ++index)
     {
         const auto byte = static_cast<std::uint8_t>(bytes[index]);
@@ -545,7 +529,7 @@ void consumeInput(Api &api, Client &client, const char *bytes, int count)
             {
                 if (api.inputMode(client.sessionId) == 4)
                 {
-                    api.submitBytes(client.sessionId, &byte, 1);
+                    raw.push_back(static_cast<char>(byte));
                 }
                 else if (client.line.size() < 1024)
                 {
@@ -563,7 +547,7 @@ void consumeInput(Api &api, Client &client, const char *bytes, int count)
             }
             else if (byte == 247)
             { // EC: erase one input character.
-                eraseInputLeft(client, false);
+                eraseInputLeft(client);
             }
             else if (byte == 248)
             { // EL: erase the current input line.
@@ -580,11 +564,11 @@ void consumeInput(Api &api, Client &client, const char *bytes, int count)
         const auto inputMode = api.inputMode(client.sessionId);
         if (inputMode == 4)
         {
-            // The original polling path reads every available byte, including
-            // control keys and NUL; the host does no line editing in this mode.
-            api.submitBytes(client.sessionId, &byte, 1);
+            // The game reads every available byte, including control keys and NUL; the host does no line editing.
+            raw.push_back(static_cast<char>(byte));
             continue;
         }
+        submitRaw();
         if (inputMode == 3)
         {
             // The WG HELP pager consumes one bare key without line editing.
@@ -596,99 +580,6 @@ void consumeInput(Api &api, Client &client, const char *bytes, int count)
             const char key[] = {static_cast<char>(byte), '\0'};
             api.submitLine(client.sessionId, key);
             client.previousWasCarriageReturn = byte == '\r';
-            continue;
-        }
-        if (client.escapeState == Client::EscapeState::escape)
-        {
-            client.escapeState = byte == '[' || byte == 'O' ? Client::EscapeState::cursor : Client::EscapeState::data;
-            client.escapeParameters.clear();
-            continue;
-        }
-        if (client.escapeState == Client::EscapeState::cursor)
-        {
-            if ((byte >= '0' && byte <= '9') || byte == ';')
-            {
-                if (client.escapeParameters.size() < 8)
-                {
-                    client.escapeParameters.push_back(static_cast<char>(byte));
-                }
-                continue;
-            }
-            client.escapeState = Client::EscapeState::data;
-            const auto parameters = std::move(client.escapeParameters);
-            client.escapeParameters.clear();
-            if (!client.line.empty() && (byte == 'C' || byte == 'D'))
-            {
-                std::size_t count = 1;
-                if (!parameters.empty())
-                {
-                    std::size_t parsed = 0;
-                    const auto result =
-                        std::from_chars(parameters.data(), parameters.data() + parameters.size(), parsed);
-                    if (result.ec == std::errc{} && result.ptr == parameters.data() + parameters.size() && parsed > 0)
-                    {
-                        count = std::min(parsed, client.line.size());
-                    }
-                }
-                moveInputCursor(client, byte == 'C' ? client.lineCursor + count
-                                                    : client.lineCursor - std::min(count, client.lineCursor));
-                continue;
-            }
-            if (byte == 'H' || (byte == '~' && (parameters == "1" || parameters == "7")))
-            {
-                moveInputCursor(client, 0);
-                continue;
-            }
-            if (byte == 'F' || (byte == '~' && (parameters == "4" || parameters == "8")))
-            {
-                moveInputCursor(client, client.line.size());
-                continue;
-            }
-            if (byte == '~' && parameters == "3")
-            {
-                if (client.lineCursor < client.line.size())
-                {
-                    client.line.erase(client.lineCursor, 1);
-                    repaintInputTail(client, client.lineCursor);
-                }
-                continue;
-            }
-            if (byte == '~' && parameters == "2")
-            {
-                // Modern Insert key uses the original FSD Ctrl-F action:
-                // open a blank position, then overwrite that blank.
-                if (client.line.size() < 1024)
-                {
-                    client.line.insert(client.lineCursor, 1, ' ');
-                    repaintInputTail(client, client.lineCursor);
-                }
-                continue;
-            }
-            if (client.line.empty())
-            {
-                if (byte == 'A' || byte == 'D' || byte == 'Z')
-                {
-                    api.submitLine(client.sessionId, "PREV");
-                }
-                else if (byte == 'B' || byte == 'C')
-                {
-                    api.submitLine(client.sessionId, "NEXT");
-                }
-            }
-            else if (byte == 'A' || byte == 'B' || byte == 'Z')
-            {
-                client.pendingOutput += "\r\n";
-                if (byte == 'A' || byte == 'D' || byte == 'Z')
-                {
-                    client.line.insert(0, "\x1b[A");
-                }
-                submitCurrentLine(api, client);
-            }
-            continue;
-        }
-        if (inputMode == 2 && byte == 27)
-        {
-            client.escapeState = Client::EscapeState::escape;
             continue;
         }
         if (byte == '\r')
@@ -710,26 +601,11 @@ void consumeInput(Api &api, Client &client, const char *bytes, int count)
         {
             continue;
         }
-        else if (byte == 127 && inputMode == 2)
-        {
-            // FSD.C treats 0x7f as forward Delete, distinct from ^H.
-            if (client.lineCursor < client.line.size())
-            {
-                client.line.erase(client.lineCursor, 1);
-                repaintInputTail(client, client.lineCursor);
-            }
-            client.previousWasCarriageReturn = false;
-        }
         else if (byte == 8 || byte == 127)
         {
-            if (inputMode == 2)
+            if (!client.line.empty())
             {
-                eraseInputLeft(client, true);
-            }
-            else if (!client.line.empty())
-            {
-                client.line.pop_back();
-                client.lineCursor = client.line.size();
+                eraseInputLeft(client);
                 if (inputMode != 1)
                 {
                     client.pendingOutput += "\b \b";
@@ -737,66 +613,21 @@ void consumeInput(Api &api, Client &client, const char *bytes, int count)
             }
             client.previousWasCarriageReturn = false;
         }
-        else if (byte == 6 && inputMode == 2)
-        {
-            // Supplied WGServer FSD.C inserts a blank at the field cursor.
-            if (client.line.size() < 1024)
-            {
-                client.line.insert(client.lineCursor, 1, ' ');
-                repaintInputTail(client, client.lineCursor);
-            }
-            client.previousWasCarriageReturn = false;
-        }
-        else if (byte == '\t' && inputMode == 2)
-        {
-            if (client.line.empty())
-            {
-                api.submitLine(client.sessionId, "NEXT");
-            }
-            else
-            {
-                client.pendingOutput += "\r\n";
-                submitCurrentLine(api, client);
-            }
-            client.previousWasCarriageReturn = false;
-        }
-        else if (byte == ' ' && inputMode == 2 && client.line.empty())
-        {
-            api.submitLine(client.sessionId, "SPACE");
-            client.previousWasCarriageReturn = false;
-        }
         else
         {
-            if (inputMode != 2)
+            if (client.line.size() < 1024)
             {
+                client.line.push_back(static_cast<char>(byte));
                 client.lineCursor = client.line.size();
-            }
-            const bool replace = inputMode == 2 && client.lineCursor < client.line.size();
-            if (client.line.size() < 1024 || replace)
-            {
-                if (replace)
-                {
-                    client.line[client.lineCursor] = static_cast<char>(byte);
-                }
-                else
-                {
-                    client.line.insert(client.lineCursor, 1, static_cast<char>(byte));
-                }
-                ++client.lineCursor;
                 if (inputMode != 1 && byte >= 32)
                 {
                     client.pendingOutput.push_back(static_cast<char>(byte));
-                    if (!replace && client.lineCursor < client.line.size())
-                    {
-                        const auto tail = client.line.substr(client.lineCursor);
-                        client.pendingOutput += tail;
-                        client.pendingOutput += "\x1b[" + std::to_string(tail.size()) + "D";
-                    }
                 }
             }
             client.previousWasCarriageReturn = false;
         }
     }
+    submitRaw();
 }
 
 int run(const Options &options)
@@ -932,14 +763,6 @@ int run(const Options &options)
                         continue;
                     }
                     setNonBlocking(accepted);
-#ifdef SO_NOSIGPIPE
-                    const int noSigPipe = 1;
-                    if (setsockopt(accepted, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof noSigPipe) != 0)
-                    {
-                        closesocket(accepted);
-                        continue;
-                    }
-#endif
                     const auto sessionId = nextSessionId++;
                     if (!api.connect(sessionId))
                     {

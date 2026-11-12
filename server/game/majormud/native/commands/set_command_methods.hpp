@@ -35,6 +35,11 @@ class SetCommandRuntime : public BufferedGameOutput, public TextPrimitives, publ
         virtual void setUserSubstate(int user, std::int32_t substate) = 0;
         virtual void configureSecureInput(char mask, std::uint8_t maximumBytes) = 0;
         virtual void setCustomStatline(int user, std::string_view text) = 0;
+        // Verified child, separable so a controlled check can record it; the default calls the production method.
+        virtual void savePermanentInfo(int user, bool includeExperience, GenericRecordStore &store)
+        {
+            save_permanent_info(user, includeExperience, store, *this);
+        }
 };
 
 // Return values are native command-dispatch values: zero means unrecognized,

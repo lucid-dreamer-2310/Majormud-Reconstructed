@@ -197,7 +197,7 @@ void create_player(int user, GenericRecordStore &genericRecords, CreatePlayerRun
     scratch.valueAt08 = 0;
     scratch.valueAt9C = 0;
 
-    player->legalScore = get_saved_evil_points(account, genericRecords);
+    player->legalScore = runtime.savedEvilPoints(account, genericRecords);
     player->recordVersionAt720 = 22;
     for (int index = 0; index < 30; ++index)
     {
@@ -211,7 +211,7 @@ void create_player(int user, GenericRecordStore &genericRecords, CreatePlayerRun
     player->stateAt7C4 = 0;
     const auto creationDate = runtime.today();
     storeSignedWord(player->publicValueAt7C6, creationDate);
-    update_user_with_permanent_info(player, genericRecords, runtime);
+    runtime.updateWithPermanentInfo(*player, genericRecords);
     player->flagsAt7D4 |= 0x80;
     player->flagsAt7D4 |= 0x2000;
 }

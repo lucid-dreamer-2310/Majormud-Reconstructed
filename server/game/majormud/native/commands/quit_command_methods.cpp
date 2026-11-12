@@ -68,7 +68,7 @@ std::uint32_t commit_suicide(int user, ItemDisposalState &disposalState, const C
     std::uint32_t destinationMap = 1;
     std::uint32_t destinationRoom = player->legalScore < 40 ? settings.normalStartRoom : settings.evilStartRoom;
 
-    cleanup_when_user_leaves(user, runtime, runtime);
+    runtime.suicideCleanupWhenUserLeaves(user);
     player->flagsAt6F4 &= static_cast<std::uint16_t>(~0x0002u);
     player->draggedUser = -1;
     player->lightItemSlotAt6BA = -1;
@@ -104,11 +104,10 @@ std::uint32_t commit_suicide(int user, ItemDisposalState &disposalState, const C
         std::snprintf(message, sizeof message, "Sui:%s %d not found", kind, static_cast<std::int32_t>(itemNumber));
         runtime.internal_error(message, user);
     };
+    // prf("Your %s has returned to its rightful place.\r", name): one prf.
     const auto tellReturned = [&](const ItemRecord &item)
     {
-        runtime.append("Your ");
-        runtime.append(item.name);
-        runtime.append(" has returned to its rightful place.\r");
+        runtime.append("Your " + std::string(item.name) + " has returned to its rightful place.\r");
         runtime.tell_user(user);
     };
     const auto reportDropFailure = [&](const ItemRecord &item)
@@ -125,18 +124,17 @@ std::uint32_t commit_suicide(int user, ItemDisposalState &disposalState, const C
     };
     const auto removeAndDispose = [&](ItemRecord &item, std::uint32_t itemNumber, std::int32_t uses)
     {
-        (void)remove_logical_from_user(&item, player->bbsName, runtime, runtime);
+        runtime.suicideRemoveLogical(item, *player);
         if (item.discardOnDisconnectAt42C != 0)
         {
             tellReturned(item);
             return;
         }
-        if (dispose_of_item_in_room(player->roomNumber, player->mapNumber, itemNumber, uses, disposalState, runtime,
-                                    runtime))
+        if (runtime.suicideDisposeInRoom(player->roomNumber, player->mapNumber, itemNumber, uses, disposalState))
         {
             return;
         }
-        if (dispose_of_item_in_trail(itemNumber, uses, player, runtime, runtime))
+        if (runtime.suicideDisposeInTrail(itemNumber, uses, *player))
         {
             return;
         }
@@ -206,7 +204,7 @@ std::uint32_t commit_suicide(int user, ItemDisposalState &disposalState, const C
         if (player->wornItems[slot] != 0)
         {
             const auto *item = runtime.get_item_data(player->wornItems[slot]);
-            unequip_apply_item_abilities(user, player, item);
+            runtime.suicideUnequip(user, *player, item);
         }
         player->wornItems[slot] = 0;
         player->wornItemUsesAt67C[slot] = -1;
@@ -214,7 +212,7 @@ std::uint32_t commit_suicide(int user, ItemDisposalState &disposalState, const C
     if (player->weaponHand != 0)
     {
         const auto *item = runtime.get_item_data(player->weaponHand);
-        unequip_apply_item_abilities(user, player, item);
+        runtime.suicideUnequip(user, *player, item);
     }
     std::memset(player->unknown628, 0, sizeof player->unknown628);
     player->weaponHand = 0;
@@ -233,7 +231,7 @@ std::uint32_t commit_suicide(int user, ItemDisposalState &disposalState, const C
         player->activeSpellRounds[slot] = 0;
         if (spell)
         {
-            perform_spell_termination_player_upkeep(user, player, spell, value, false, runtime);
+            runtime.suicideSpellUpkeep(user, *player, spell, value);
         }
     }
     player->spellStateAtBE = 0;
@@ -251,8 +249,8 @@ std::uint32_t commit_suicide(int user, ItemDisposalState &disposalState, const C
         }
         runtime.stopFollowing(user, -1);
         runtime.removeUsersBankbooks(user);
-        delete_player(user, runtime, runtime);
-        clear_player(user, runtime, runtime);
+        runtime.suicideDeletePlayer(user);
+        runtime.suicideClearPlayer(user);
         runtime.leaveFullscreenHostMode(user);
 
         runtime.append("\x1b[[\x1b[1;31;40m| \b \b \b \b \b]");
@@ -270,7 +268,7 @@ std::uint32_t commit_suicide(int user, ItemDisposalState &disposalState, const C
         return 1;
     }
 
-    update_weight_carried(*player, user, runtime, runtime, runtime, runtime);
+    runtime.suicideUpdateWeight(*player, user);
     --player->livesRemaining;
     runtime.echonu(user);
     runtime.append("\x1b[[\x1b[1;31;40m| \b \b \b \b \b]");
@@ -279,14 +277,12 @@ std::uint32_t commit_suicide(int user, ItemDisposalState &disposalState, const C
         runtime.mudLog(std::string("User ") + player->name + " has committed suicide.\r\n");
     }
     runtime.append("\rAfter a LONG thought, you take your own life.\r");
-    runtime.append("You now have ");
-    runtime.append(std::to_string(player->livesRemaining));
-    runtime.append(" lives remaining.\r");
+    // prf("You now have %d lives remaining.\r", lives) and prf("%s took their own life!\r", name): one prf each.
+    runtime.append("You now have " + std::to_string(player->livesRemaining) + " lives remaining.\r");
     runtime.tell_user(user);
 
     runtime.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]");
-    runtime.append(player->name);
-    runtime.append(" took their own life!\r");
+    runtime.append(std::string(player->name) + " took their own life!\r");
     runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
 
     player->healthAtB0 = static_cast<std::int16_t>(player->maximumHitPoints);
@@ -296,10 +292,61 @@ std::uint32_t commit_suicide(int user, ItemDisposalState &disposalState, const C
     runtime.calculateSecondaryStats(user, 2);
     if (specialTextBlock != 0)
     {
-        (void)perform_text_block_as_special_command(
-            user, static_cast<std::uint32_t>(static_cast<std::int32_t>(specialTextBlock)), runtime, runtime);
+        runtime.suicideTextBlock(user, static_cast<std::uint32_t>(static_cast<std::int32_t>(specialTextBlock)));
     }
     return 0;
+}
+
+void CommitSuicideRuntime::suicideCleanupWhenUserLeaves(int user)
+{
+    cleanup_when_user_leaves(user, *this, *this);
+}
+
+void CommitSuicideRuntime::suicideRemoveLogical(ItemRecord &item, PlayerRecord &player)
+{
+    (void)remove_logical_from_user(&item, player.bbsName, *this, *this);
+}
+
+bool CommitSuicideRuntime::suicideDisposeInRoom(std::uint32_t room, std::uint32_t map, std::uint32_t item,
+                                                std::int32_t uses, ItemDisposalState &state)
+{
+    return dispose_of_item_in_room(room, map, item, uses, state, *this, *this);
+}
+
+bool CommitSuicideRuntime::suicideDisposeInTrail(std::uint32_t item, std::int32_t uses, const PlayerRecord &player)
+{
+    return dispose_of_item_in_trail(item, uses, &player, *this, *this);
+}
+
+void CommitSuicideRuntime::suicideUnequip(int user, PlayerRecord &player, const ItemRecord *item)
+{
+    unequip_apply_item_abilities(user, &player, item);
+}
+
+void CommitSuicideRuntime::suicideSpellUpkeep(int user, PlayerRecord &player, const SpellRecord *spell,
+                                              std::int32_t value)
+{
+    perform_spell_termination_player_upkeep(user, &player, spell, value, false, *this);
+}
+
+void CommitSuicideRuntime::suicideUpdateWeight(PlayerRecord &player, int user)
+{
+    update_weight_carried(player, user, *this, *this, *this, *this);
+}
+
+void CommitSuicideRuntime::suicideDeletePlayer(int user)
+{
+    delete_player(user, *this, *this);
+}
+
+void CommitSuicideRuntime::suicideClearPlayer(int user)
+{
+    clear_player(user, *this, *this);
+}
+
+void CommitSuicideRuntime::suicideTextBlock(int user, std::uint32_t block)
+{
+    (void)perform_text_block_as_special_command(user, block, *this, *this);
 }
 
 // 00419a33. Resolve lethal player health, arena rescue, ordinary life loss,
@@ -345,7 +392,7 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
     }
     runtime.tell_user(user);
 
-    cleanup_when_user_leaves(user, runtime, runtime);
+    runtime.suicideCleanupWhenUserLeaves(user);
     player->flagsAt6F4 &= static_cast<std::uint16_t>(~0x0002u);
     player->draggedUser = -1;
     player->lightItemSlotAt6BA = -1;
@@ -354,10 +401,9 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
     player->queuedExitAt6F6 = -1;
     player->delay = 0;
 
+    // prf("\r%s is dead.\r", name): one prf.
     runtime.append(brightRed);
-    runtime.append("\r");
-    runtime.append(player->name);
-    runtime.append(" is dead.\r");
+    runtime.append("\r" + std::string(player->name) + " is dead.\r");
     runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
 
     for (std::size_t slot = 0; slot < 10; ++slot)
@@ -373,7 +419,7 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
         player->activeSpellRounds[slot] = 0;
         if (spell)
         {
-            perform_spell_termination_player_upkeep(user, player, spell, value, false, runtime);
+            runtime.suicideSpellUpkeep(user, *player, spell, value);
         }
     }
     player->spellStateAtBE = 0;
@@ -394,14 +440,10 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
 
         runtime.append(brightWhite);
         runtime.append("But, because you were in a colliseum, you have been saved.\r");
-        runtime.append("You have ");
-        runtime.append(std::to_string(player->livesRemaining));
-        runtime.append(" lives left.\r");
+        runtime.append("You have " + std::to_string(player->livesRemaining) + " lives left.\r");
         runtime.tell_user(user);
 
-        runtime.append("\r");
-        runtime.append(player->name);
-        runtime.append(" appeared on the floor in the middle of the room.\r");
+        runtime.append("\r" + std::string(player->name) + " appeared on the floor in the middle of the room.\r");
         runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
         runtime.echonu(user);
         return 1;
@@ -426,11 +468,10 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
         std::snprintf(message, sizeof message, "Kil:%s %d not found", kind, static_cast<std::int32_t>(itemNumber));
         runtime.internal_error(message, user);
     };
+    // prf("Your %s has returned to its rightful place.\r", name): one prf.
     const auto tellReturned = [&](const ItemRecord &item)
     {
-        runtime.append("Your ");
-        runtime.append(item.name);
-        runtime.append(" has returned to its rightful place.\r");
+        runtime.append("Your " + std::string(item.name) + " has returned to its rightful place.\r");
         runtime.tell_user(user);
     };
     const auto reportDropFailure = [&](const ItemRecord &item)
@@ -446,7 +487,7 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
         runtime.internal_error(message, -1);
     };
     const auto removeOwnership = [&](ItemRecord &item)
-    { (void)remove_logical_from_user(&item, player->bbsName, runtime, runtime); };
+    { runtime.suicideRemoveLogical(item, *player); };
     const auto disposeInventoryItem = [&](ItemRecord &item, std::uint32_t itemNumber, std::int32_t uses)
     {
         removeOwnership(item);
@@ -455,16 +496,15 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
             tellReturned(item);
             return;
         }
-        if (dispose_of_item_in_room(player->roomNumber, player->mapNumber, itemNumber, uses, disposalState, runtime,
-                                    runtime))
+        if (runtime.suicideDisposeInRoom(player->roomNumber, player->mapNumber, itemNumber, uses, disposalState))
         {
             return;
         }
-        if (dispose_of_item_in_trail(itemNumber, uses, player, runtime, runtime))
+        if (runtime.suicideDisposeInTrail(itemNumber, uses, *player))
         {
             return;
         }
-        if (dispose_of_item_in_room(0xa4, 1, itemNumber, uses, disposalState, runtime, runtime))
+        if (runtime.suicideDisposeInRoom(0xa4, 1, itemNumber, uses, disposalState))
         {
             return;
         }
@@ -479,12 +519,11 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
             tellReturned(item);
             return;
         }
-        if (dispose_of_item_in_room(player->roomNumber, player->mapNumber, itemNumber, uses, disposalState, runtime,
-                                    runtime))
+        if (runtime.suicideDisposeInRoom(player->roomNumber, player->mapNumber, itemNumber, uses, disposalState))
         {
             return;
         }
-        if (dispose_of_item_in_trail(itemNumber, uses, player, runtime, runtime))
+        if (runtime.suicideDisposeInTrail(itemNumber, uses, *player))
         {
             return;
         }
@@ -547,7 +586,7 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
         if (player->wornItems[slot] != 0)
         {
             const auto *item = runtime.get_item_data(player->wornItems[slot]);
-            unequip_apply_item_abilities(user, player, item);
+            runtime.suicideUnequip(user, *player, item);
         }
         player->wornItems[slot] = 0;
         player->wornItemUsesAt67C[slot] = -1;
@@ -555,7 +594,7 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
     if (player->weaponHand != 0)
     {
         const auto *item = runtime.get_item_data(player->weaponHand);
-        unequip_apply_item_abilities(user, player, item);
+        runtime.suicideUnequip(user, *player, item);
     }
     std::memset(player->unknown628, 0, sizeof player->unknown628);
     player->weaponHand = 0;
@@ -564,7 +603,7 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
     if (player->livesRemaining > 0)
     {
         player->carriedItemWeight = 0;
-        update_weight_carried(*player, user, runtime, runtime, runtime, runtime);
+        runtime.suicideUpdateWeight(*player, user);
         player->healthAtB0 = static_cast<std::int16_t>(player->maximumHitPoints);
         player->currentMana = static_cast<std::int16_t>(player->maximumMana);
         player->mapNumber = destinationMap;
@@ -573,22 +612,17 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
 
         runtime.append(brightWhite);
         runtime.append("But, due to a miracle, you have been saved.\r");
-        runtime.append("You have ");
-        runtime.append(std::to_string(player->livesRemaining));
-        runtime.append(" lives left.\r");
+        runtime.append("You have " + std::to_string(player->livesRemaining) + " lives left.\r");
         runtime.echonu(user);
         runtime.prfPrompt(user);
         runtime.tell_user(user);
 
-        runtime.append("\r");
-        runtime.append(player->name);
-        runtime.append(" appeared on the floor in the middle of the room.\r");
+        runtime.append("\r" + std::string(player->name) + " appeared on the floor in the middle of the room.\r");
         runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
         runtime.savePlayer(user);
         if (specialTextBlock != 0)
         {
-            (void)perform_text_block_as_special_command(
-                user, static_cast<std::uint32_t>(static_cast<std::int32_t>(specialTextBlock)), runtime, runtime);
+            runtime.suicideTextBlock(user, static_cast<std::uint32_t>(static_cast<std::int32_t>(specialTextBlock)));
         }
         return 1;
     }
@@ -602,8 +636,8 @@ std::uint32_t check_kill_user(PlayerRecord *suppliedPlayer, int user, ItemDispos
         runtime.removeFromGang(user, player->gangNameAt6C8);
     }
     runtime.removeUsersBankbooks(user);
-    delete_player(user, runtime, runtime);
-    clear_player(user, runtime, runtime);
+    runtime.suicideDeletePlayer(user);
+    runtime.suicideClearPlayer(user);
     runtime.leaveFullscreenHostMode(user);
 
     runtime.append(brightRed);

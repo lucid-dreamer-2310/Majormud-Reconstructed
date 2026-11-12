@@ -28,6 +28,15 @@ class GiveCommandRuntime : public ActionTargetRuntime, public UserAbilities
         virtual void internalError(const char *operation, int user) = 0;
         virtual void tell_room(std::uint32_t map, std::uint32_t room, int argument3, int argument4, int argument5,
                                std::uint8_t argument6, std::uint8_t argument7, std::uint8_t argument8) = 0;
+
+        // The verified searches 0046a19c and 004699fc; hosts forward to
+        // find_item_in_inventory and find_action_target.
+        virtual const ItemRecord *findItemInInventory(int user, char *query, std::int32_t &uses, int &matchedWords,
+                                                      std::uint8_t &slot, int &matchCount, std::uint32_t flags,
+                                                      MultipleOptions &options) = 0;
+        virtual std::uint32_t findActionTarget(std::uint32_t room, std::uint32_t map, char *query,
+                                               std::uint32_t &targetType, std::uint32_t &auxiliary, int &matchCount,
+                                               std::uint32_t flags, MultipleOptions &options) = 0;
 };
 
 // 00467744. Give an inventory item or a bounded currency amount to one user.

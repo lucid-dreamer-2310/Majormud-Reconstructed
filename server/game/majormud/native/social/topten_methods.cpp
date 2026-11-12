@@ -903,7 +903,12 @@ bool update_top_list(int user, TopTenList &list, PlayerRecords &players, UpdateT
                     writePlayerEntry(insertion, *player, services, !higherBillions);
                     ++count;
                     row(count) = displaced;
-                    row(0).scratchAt64 = static_cast<std::uint32_t>(count);
+                    if (higherBillions)
+                    {
+                        // 00478177 stores the new count in row zero only on the billions path; the remainder
+                        // path leaves it for the final store, so a displaced row zero keeps the old count.
+                        row(0).scratchAt64 = static_cast<std::uint32_t>(count);
+                    }
                 }
                 else
                 {

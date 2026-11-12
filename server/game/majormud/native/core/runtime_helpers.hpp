@@ -110,12 +110,31 @@ class FighterConstructionRuntime : public PlayerRecords,
         virtual MessageRecord *getMessageData(std::uint32_t number) = 0;
         virtual void internalError(std::string_view message, int user) = 0;
         virtual std::int32_t combatRatingPenalty() const = 0; // dword_482d28
+        // Direct native call to move_player_to_fighter (0042a19d). Hosts keep this
+        // default; a check overrides it to compare a caller with the child controlled.
+        virtual bool movePlayerToFighter(PlayerRecord *player, FighterView *fighter, std::int8_t requestedMode,
+                                         const AttackCommandState &attackState, bool &weaponTooFast);
 };
 std::uint8_t player_fighter_alignment_mode(const PlayerRecord &player);
 std::uint8_t monster_fighter_alignment_mode(const KnownMonsterRecord &monster);
 bool move_player_to_fighter(PlayerRecord *player, FighterView *fighter, std::int8_t requestedMode,
                             const AttackCommandState &attackState, bool &weaponTooFast,
                             FighterConstructionRuntime &runtime);
+// Children of move_monster_to_fighter, separable so a check can record them.
+class MonsterFighterChildren
+{
+    public:
+        virtual ~MonsterFighterChildren() = default;
+        virtual std::int32_t abilityValue(std::uint32_t ability) = 0; // 0043d71f, argument 0
+        virtual bool hasAbility(std::uint32_t ability) = 0;           // 0043d969, argument 0
+        virtual const MessageRecord *messageData(std::uint32_t number) = 0; // 00433678
+        // Receives the known-monster record the body looked up, before any ability query.
+        virtual void setKnown(const KnownMonsterRecord *known) = 0;
+};
+bool move_monster_to_fighter(const MonsterRecord *monster, FighterView *fighter, std::int32_t attackIndex,
+                             std::int8_t requestedMode, const AttackCommandState &attackState,
+                             std::int32_t ratingPenalty, MonsterRecords &monsters, ItemRecords &items,
+                             MonsterFighterChildren &children);
 bool move_monster_to_fighter(const MonsterRecord *monster, FighterView *fighter, std::int32_t attackIndex,
                              std::int8_t requestedMode, const AttackCommandState &attackState,
                              std::int32_t ratingPenalty, MonsterRecords &monsters, SpellRecords &spells,

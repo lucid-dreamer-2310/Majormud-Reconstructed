@@ -607,6 +607,9 @@ class PlayerCommandAdapter final : public HandleCommandsRuntime,
         {
             display_profile(user, *this);
         }
+        void selectMessageBlock() override
+        {
+        }
         std::string_view customStatusline(int user) const override
         {
             return host_.peers.at(user).state->customStatline;
@@ -870,6 +873,20 @@ class PlayerCommandAdapter final : public HandleCommandsRuntime,
         void internalError(const char *operation, int user) override
         {
             world_.internal_error(operation, user);
+        }
+        const ItemRecord *findItemInInventory(int user, char *query, std::int32_t &uses, int &matchedWords,
+                                              std::uint8_t &slot, int &matchCount, std::uint32_t flags,
+                                              MultipleOptions &options) override
+        {
+            GiveCommandRuntime &self = *this;
+            return find_item_in_inventory(user, query, &uses, &matchedWords, &slot, &matchCount, flags, options, self);
+        }
+        std::uint32_t findActionTarget(std::uint32_t room, std::uint32_t map, char *query, std::uint32_t &targetType,
+                                       std::uint32_t &auxiliary, int &matchCount, std::uint32_t flags,
+                                       MultipleOptions &options) override
+        {
+            GiveCommandRuntime &self = *this;
+            return find_action_target(room, map, query, &targetType, &auxiliary, &matchCount, flags, options, self);
         }
         bool itemOwnerLoggingEnabled() const override
         {

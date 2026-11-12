@@ -38,6 +38,12 @@ class HelpRuntime : public ActionListOutput,
         {
             return nullptr;
         }
+        // Verified children of the special topics, separable so a check can record them; the defaults call the
+        // production displays.
+        virtual void displayClassList();
+        virtual void displayRaceList();
+        virtual void displayConversionRates(const CurrencyRates &rates, const CurrencyNames &currencyNames);
+        virtual void displayListOfActions(const ActionNameIndex &actions);
 };
 
 // 0044b880. Display the main help page, enumerate help topics, display a

@@ -19,7 +19,7 @@ constexpr std::string_view kResourceRed = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
 constexpr std::string_view kFailureCyan = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
                                           "\x1b[[\x1b[0;36m| \b \b \b \b]";
 constexpr std::string_view kIdentifyWhite = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
-                                            "\x1b[[\x1b[1m| \b \b]"
+                                            "\x1b[[\x1b[1m| \b \b \b]" // DLL bold marker: three pairs
                                             "\x1b[[\x1b[37m| \b \b \b]";
 constexpr std::string_view kNormalWhite = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
                                           "\x1b[[\x1b[0;37m| \b \b \b \b]";
@@ -129,17 +129,15 @@ void recallItemLore(int user, const PlayerRecord &player, const SpellRecord &spe
     }
     else
     {
-        runtime.append(item.descriptionAt239);
-        runtime.append("\r");
+        // One prf("%s\r") per description line.
+        runtime.append(std::string(item.descriptionAt239) + "\r");
         if (item.descriptionAt276[0] != '\0')
         {
-            runtime.append(item.descriptionAt276);
-            runtime.append("\r");
+            runtime.append(std::string(item.descriptionAt276) + "\r");
         }
         if (item.descriptionAt2B3[0] != '\0')
         {
-            runtime.append(item.descriptionAt2B3);
-            runtime.append("\r");
+            runtime.append(std::string(item.descriptionAt2B3) + "\r");
         }
     }
     runtime.tell_user(user);
@@ -147,8 +145,7 @@ void recallItemLore(int user, const PlayerRecord &player, const SpellRecord &spe
 }
 
 void applyItemAbility(int user, PlayerRecord &player, const SpellRecord &spell, const ItemRecord *item,
-                      std::uint16_t ability, std::int32_t value, RecordDatabase &database,
-                      ItemTargetCastRuntime &runtime)
+                      std::uint16_t ability, std::int32_t value, ItemTargetCastRuntime &runtime)
 {
     switch (ability)
     {
@@ -181,8 +178,7 @@ void applyItemAbility(int user, PlayerRecord &player, const SpellRecord &spell, 
         return;
 
     case 143:
-        remove_item_from_room_slots(player.roomNumber, player.mapNumber, static_cast<std::uint32_t>(value), runtime,
-                                    database, runtime);
+        runtime.removeItemFromRoomSlots(player.roomNumber, player.mapNumber, static_cast<std::uint32_t>(value));
         return;
 
     case 162:
@@ -231,7 +227,7 @@ void applyItemAbility(int user, PlayerRecord &player, const SpellRecord &spell, 
 } // namespace
 
 std::uint32_t cast_item_target(const SpellRecord *spell, int user, std::uint32_t itemNumber, bool fromItem,
-                               MessageCache &messages, RecordDatabase &database, ItemTargetCastRuntime &runtime)
+                               ItemTargetCastRuntime &runtime)
 {
     auto *player = runtime.get_player(user);
     if (!spell || !player)
@@ -348,9 +344,8 @@ std::uint32_t cast_item_target(const SpellRecord *spell, int user, std::uint32_t
         {
             continue;
         }
-        if (!consume_spell_material_component(*player, user, *spell,
-                                              static_cast<std::uint32_t>(spell->abilityValues[slot]), runtime, messages,
-                                              database, runtime))
+        if (!runtime.consumeSpellMaterialComponent(*player, user, *spell,
+                                                   static_cast<std::uint32_t>(spell->abilityValues[slot])))
         {
             return 0;
         }
@@ -410,14 +405,12 @@ std::uint32_t cast_item_target(const SpellRecord *spell, int user, std::uint32_t
             spell->abilityValues[slot] != 0 ? static_cast<std::int32_t>(spell->abilityValues[slot]) : rolledValue;
         if (runtime.spellDiagnostics(user) && ability != 0 && ability <= 190)
         {
+            // One prf("%s (%d)\r", abilityName, value).
             runtime.append(kErasePrompt);
-            runtime.append(runtime.abilityName(ability));
-            runtime.append(" (");
-            runtime.append(std::to_string(value));
-            runtime.append(")\r");
+            runtime.append(std::string(runtime.abilityName(ability)) + " (" + std::to_string(value) + ")\r");
             runtime.tell_user(user);
         }
-        applyItemAbility(user, *player, *spell, item, ability, value, database, runtime);
+        applyItemAbility(user, *player, *spell, item, ability, value, runtime);
     }
     return 1;
 }

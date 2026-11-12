@@ -125,18 +125,17 @@ std::uint32_t cmd_any_attack(PlayerRecord *player, AttackCommandState &attackSta
     if (runtime.argumentCount() < 2)
     {
         clearAttackActivity();
-        if (is_inside_autocombat(runtime.currentUser(), autocombat))
+        if (runtime.inAutocombat(runtime.currentUser(), autocombat))
         {
             runtime.display_autocombat_broken(runtime.currentUser(), false);
         }
-        kill_autocombat(runtime.currentUser(), true, autocombat, runtime);
+        runtime.stopAutocombat(runtime.currentUser(), true, autocombat);
 
         // AttackCommandState and AutocombatState model the same two native
         // globals for different recovered subsystems; synchronize at the call.
         autocombat.attackTypeAtE0 = attackState.attackTypeAt4877E0;
         autocombat.attackTypeAtE4 = attackState.attackTypeAt4877E4;
-        const bool restarted =
-            restart_autocombat(runtime.currentUser(), 0, autocombat, runtime, runtime, runtime, runtime, runtime);
+        const bool restarted = runtime.resumeAutocombat(runtime.currentUser(), 0, autocombat);
         attackState.attackTypeAt4877E0 = autocombat.attackTypeAtE0;
         attackState.attackTypeAt4877E4 = autocombat.attackTypeAtE4;
         if (!restarted && runtime.diagnosticMode(runtime.currentUser()) != 0)
@@ -149,7 +148,7 @@ std::uint32_t cmd_any_attack(PlayerRecord *player, AttackCommandState &attackSta
     }
 
     runtime.rstrin();
-    get_encumbrance_percent(-1, player, runtime, runtime);
+    runtime.encumbrance(*player);
     std::int32_t targetType = 0;
     std::uint32_t auxiliary = 0;
     std::int32_t ordinal = 0;
@@ -203,17 +202,17 @@ std::uint32_t cmd_any_attack(PlayerRecord *player, AttackCommandState &attackSta
     // current attack type before clearing the queue. Its local dispatch flag
     // is already 1; the conditional assignment also writes 1.
     bool announcePlayerAttack = true;
-    if (targetType == 1 && is_combatting_user(runtime.currentUser(), static_cast<int>(target), autocombat) &&
-        get_my_attack_type(runtime.currentUser(), autocombat) != 4)
+    if (targetType == 1 && runtime.combattingUser(runtime.currentUser(), static_cast<int>(target), autocombat) &&
+        runtime.currentAttackType(runtime.currentUser(), autocombat) != 4)
     {
         announcePlayerAttack = true;
     }
 
-    if (is_inside_autocombat(runtime.currentUser(), autocombat))
+    if (runtime.inAutocombat(runtime.currentUser(), autocombat))
     {
         runtime.display_autocombat_broken(runtime.currentUser(), false);
     }
-    kill_autocombat(runtime.currentUser(), true, autocombat, runtime);
+    runtime.stopAutocombat(runtime.currentUser(), true, autocombat);
     if (targetType == 1)
     {
         auto *targetPlayer = runtime.get_player(static_cast<int>(target));

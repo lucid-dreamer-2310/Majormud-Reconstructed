@@ -18,15 +18,11 @@ constexpr auto kClearLine = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]";
 constexpr auto kClearBrightWhite = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"
                                    "\x1b[[\x1b[1;37m| \b \b \b \b]";
 
+// prf("Action number: %d Exit: %d Room: %d\n", action, exit, room): one prf.
 void append_action_trace(std::int32_t actionNumber, std::int32_t exit, std::uint32_t room, BufferedGameOutput &output)
 {
-    output.append("Action number: ");
-    output.append(std::to_string(actionNumber));
-    output.append(" Exit: ");
-    output.append(std::to_string(exit));
-    output.append(" Room: ");
-    output.append(std::to_string(static_cast<std::int32_t>(room)));
-    output.append("\n");
+    output.append("Action number: " + std::to_string(actionNumber) + " Exit: " + std::to_string(exit) + " Room: " +
+                  std::to_string(static_cast<std::int32_t>(room)) + "\n");
 }
 
 void finish_exit_action(int user, ExitActionRuntime &runtime)
@@ -105,9 +101,8 @@ void open_hidden_exit(RoomRecord &room, std::size_t exit, std::int32_t actionNum
         }
         if (!message)
         {
-            runtime.append("A concealed passage opens to the ");
-            runtime.append(direction_name(exit));
-            runtime.append(".\r");
+            // prf("A concealed passage opens to the %s.\r", direction): one prf.
+            runtime.append("A concealed passage opens to the " + std::string(direction_name(exit)) + ".\r");
         }
         else if (!message_line(*message, 1).empty())
         {
@@ -200,8 +195,8 @@ void perform_exit_action(RoomRecord *room, std::uint32_t messageNumber, std::int
         if (!message_line(*actionMessage, 1).empty())
         {
             runtime.append(kClearLine);
-            runtime.append(message_line(*actionMessage, 1));
-            runtime.append("\r");
+            // prf("%s\r", line1): one prf.
+            runtime.append(std::string(message_line(*actionMessage, 1)) + "\r");
             runtime.tell_user(user);
         }
     }

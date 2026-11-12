@@ -232,12 +232,13 @@ void reinitialize_buffers(std::int32_t requestedRate, bool recover, BufferReinit
         {
             runtime.append("You may not re-initialize during another initialization cycle.\r");
         }
-        runtime.append("Last Cycle:  Map " + std::to_string(state.mapCursor) + ", Room " +
-                       std::to_string(state.roomCursor) + ", Monster " + std::to_string(state.monsterCursor) +
-                       ", Known " + std::to_string(state.knownCursor) + "/" + std::to_string(state.knownTotalAt128) +
-                       "\r");
-        runtime.append("Active Monsters: " + std::to_string(state.activeMonsters) +
-                       ", Known Monsters: " + std::to_string(state.knownMonsters) + "\r");
+        // The native report prints every counter with %d.
+        const auto signedText = [](std::uint32_t value) { return std::to_string(static_cast<std::int32_t>(value)); };
+        runtime.append("Last Cycle:  Map " + signedText(state.mapCursor) + ", Room " + signedText(state.roomCursor) +
+                       ", Monster " + signedText(state.monsterCursor) + ", Known " + signedText(state.knownCursor) +
+                       "/" + signedText(state.knownTotalAt128) + "\r");
+        runtime.append("Active Monsters: " + signedText(state.activeMonsters) +
+                       ", Known Monsters: " + signedText(state.knownMonsters) + "\r");
         const char *stage = "";
         switch (state.stage)
         {
@@ -261,7 +262,9 @@ void reinitialize_buffers(std::int32_t requestedRate, bool recover, BufferReinit
         {
             runtime.append(" -- Recovery Mode");
         }
-        runtime.append(" (Rate " + std::to_string(state.rate) + ")\r");
+        // Two native prf calls: the rate, then the line end.
+        runtime.append(" (Rate " + std::to_string(state.rate) + ")");
+        runtime.append("\r");
         runtime.tell_user(runtime.currentUser());
         return;
     }
@@ -331,7 +334,7 @@ void preload_and_generate_buffers(BufferPreloadState &state, BufferPreloadRuntim
         if (state.activeMonsters > 40000)
         {
             state.activeMonsters = 40000;
-            runtime.showStatus("MajorMUD - Warning", "Please reset your WCCACMS2.DAT file");
+            runtime.showStatus("MajorMUD - Warning", "Please reset your WCCACMS2.DAT");
         }
     }
     if (state.activeMonsters != 0 && !state.activeNumberListBuilt)

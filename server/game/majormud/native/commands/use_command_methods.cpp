@@ -1,6 +1,7 @@
 #include "use_command_methods.hpp"
 
 #include <cstdio>
+#include <string>
 
 namespace wccmmud
 {
@@ -35,8 +36,9 @@ std::uint32_t cmd_use(PlayerRecord *player, std::int32_t actionType, UseCommandR
 
     if (runtime.argumentCount() == 1)
     {
-        runtime.append(brightRed);
-        runtime.append(actionType == 0x6e ? "Syntax: Read {Item}\r" : "Syntax: USE {Item to use} [{target}]\r");
+        // One prf("%sSyntax: ...", brightRed).
+        runtime.append(std::string(brightRed) +
+                       (actionType == 0x6e ? "Syntax: Read {Item}\r" : "Syntax: USE {Item to use} [{target}]\r"));
         runtime.tell_user(user);
         return 1;
     }
@@ -60,16 +62,14 @@ std::uint32_t cmd_use(PlayerRecord *player, std::int32_t actionType, UseCommandR
         if (matchedItem && uses == 0)
         {
             runtime.append(brightRed);
-            runtime.append("There are no more uses in ");
-            runtime.append(matchedItem->name);
-            runtime.append(".\r");
+            runtime.append(std::string("There are no more uses in ") + matchedItem->name + ".\r");
             runtime.tell_user(user);
             return 1;
         }
         if (actionType == 0x6e)
         {
             clear_movement_state(*player);
-            return runtime.cmdLook(*player);
+            return runtime.cmdLook(*player, actionType);
         }
         const auto *room = runtime.get_room_data(player->roomNumber, player->mapNumber);
         if (room && room->specialCommandText != 0 && runtime.performSpecialCommand(user, room->specialCommandText))
@@ -79,9 +79,7 @@ std::uint32_t cmd_use(PlayerRecord *player, std::int32_t actionType, UseCommandR
             return 1;
         }
         runtime.append(brightRed);
-        runtime.append("You don't have ");
-        runtime.append(runtime.argument(1));
-        runtime.append(".\r");
+        runtime.append(std::string("You don't have ") + runtime.argument(1) + ".\r");
         runtime.tell_user(user);
         return 1;
     }
@@ -93,6 +91,7 @@ std::uint32_t cmd_use(PlayerRecord *player, std::int32_t actionType, UseCommandR
         return 1;
     }
 
+    // Native dereferences the get_item_data result without a null check.
     auto *item = const_cast<ItemRecord *>(runtime.get_item_data(itemNumber));
     if (!item)
     {
@@ -102,7 +101,7 @@ std::uint32_t cmd_use(PlayerRecord *player, std::int32_t actionType, UseCommandR
     {
         if (item->typeAt2F4 == 1 && item->number != player->weaponHand)
         {
-            send_error(runtime, "You must have that item readied to use it.\r");
+            send_error(runtime, "You must have that item readied to use it!\r");
             return 1;
         }
     }
@@ -118,7 +117,7 @@ std::uint32_t cmd_use(PlayerRecord *player, std::int32_t actionType, UseCommandR
         }
         if (!worn)
         {
-            send_error(runtime, "You must be wearing that item to use it.\r");
+            send_error(runtime, "You must be wearing that item to use it!\r");
             return 1;
         }
     }
@@ -161,8 +160,8 @@ std::uint32_t cmd_use(PlayerRecord *player, std::int32_t actionType, UseCommandR
             if (runtime.diagnosticsEnabled(user))
             {
                 char diagnostic[96]{};
-                std::snprintf(diagnostic, sizeof diagnostic, "Target type: %u, target: %u\r",
-                              static_cast<unsigned>(targetType), static_cast<unsigned>(target));
+                std::snprintf(diagnostic, sizeof diagnostic, "Target type: %d, target: %d\r",
+                              static_cast<int>(targetType), static_cast<int>(runtime.callerSavedEdi()));
                 runtime.append(diagnostic);
                 runtime.tell_user(user);
             }

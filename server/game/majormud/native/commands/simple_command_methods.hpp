@@ -62,7 +62,10 @@ bool cmd_eat(PlayerRecord *player, std::int32_t context, ItemRecords &items, Mul
 bool cmd_drink(PlayerRecord *player, std::int32_t context, ItemRecords &items, MultipleOptions &options,
                ConsumableCommandRuntime &runtime);
 
-class RobCommandRuntime : public RobUserRuntime
+// The native body reaches rob_user (0041f48d) and rob_monster (0041fc96) as
+// direct calls; both stay behind this runtime so the command root can be
+// compared with its children controlled.
+class RobCommandRuntime : public BufferedGameOutput
 {
     public:
         virtual int argumentCount() const = 0;
@@ -73,6 +76,7 @@ class RobCommandRuntime : public RobUserRuntime
                                                std::int32_t &ordinal, std::uint32_t flags) = 0;
         virtual void addDelay(int user, std::uint8_t amount) = 0;
         virtual void robMonster(std::uint32_t targetMonster, std::uint32_t item) = 0;
+        virtual void robUser(int targetUser, char *itemQuery, MultipleOptions &options) = 0;
 };
 bool cmd_rob(PlayerRecord *player, PlayerRecords &players, MultipleOptions &options, RobCommandRuntime &runtime);
 
@@ -82,6 +86,8 @@ class MarkupCommandRuntime : public BufferedGameOutput
         virtual int argumentCount() const = 0;
         virtual const char *argument(int index) const = 0;
         virtual void rstrin() = 0;
+        // The imported _atol: leading white space, one optional sign, decimal digits accumulated with 32-bit wrap.
+        virtual std::int32_t atol(const char *text);
 };
 bool cmd_markup(PlayerRecord *player, RoomRecords &rooms, ShopRecords &shops, ItemRecords &items,
                 MarkupCommandRuntime &runtime);
@@ -211,6 +217,8 @@ class DragCommandRuntime : public RoomBroadcast, public PlayerRecords, public Ga
         virtual std::uint32_t parseCommand(std::int32_t &command, const char *token) = 0;
         virtual void addDelay(int user, std::uint8_t amount) = 0;
         virtual bool arenaDragRestrictionEnabled() const = 0;
+        // Verified child, separable so a check can record it; the default calls the production method.
+        virtual bool userBeingDragged(int user);
 };
 std::uint32_t cmd_drag(PlayerRecord *player, MultipleOptions &options, DragCommandRuntime &runtime);
 

@@ -278,7 +278,7 @@ void init_wccmmud(ModuleInitializationState &state, ModuleInitializationRuntime 
     state.vacation.database = state.databases.vacations;
 
     runtime.selectMessageFile(state.messageFiles.options);
-    reload_runtime_options(state.runtimeOptions, state.currencyNames, runtime.combatRoomPolicy(), runtime);
+    runtime.initReloadOptions(state.runtimeOptions, state.currencyNames, runtime.combatRoomPolicy());
     state.scheduler.other = state.runtimeOptions.backgroundOtherInterval;
     state.scheduler.slow = state.runtimeOptions.slowSchedulerInterval;
     state.scheduler.inactivity = state.runtimeOptions.inactivityInterval;
@@ -298,8 +298,14 @@ void init_wccmmud(ModuleInitializationState &state, ModuleInitializationRuntime 
     {
         state.activationCode.reset();
     }
-    if (!apply_activation_code(state.activationCode ? state.activationCode->c_str() : nullptr, 0x154e,
-                               runtime.turnNumber(), state.activation, state.registrationEncoding, runtime))
+    if (runtime.activationBypassed())
+    {
+        // Development policy: activation passes with the stock user limit and no demo mode.
+        state.activation = ActivationState{};
+        runtime.showStatus("MajorMUD - Development", "Activation check bypassed by host policy");
+    }
+    else if (!runtime.initApplyActivation(state.activationCode ? state.activationCode->c_str() : nullptr, 0x154e,
+                                          runtime.turnNumber(), state.activation, state.registrationEncoding))
     {
         runtime.catastrophe("Invalid Activation code entered!");
     }
@@ -315,10 +321,10 @@ void init_wccmmud(ModuleInitializationState &state, ModuleInitializationRuntime 
     state.buffers.limits.terminals = static_cast<std::uint16_t>(terminalCount);
     allocateHostState(state, runtime, terminalCount);
 
-    allocate_buffers(state.buffers, runtime);
+    runtime.initAllocateBuffers(state.buffers);
     init_emulation(state.emulation);
     schedule_background_tasks(state.scheduler, runtime);
-    init_autocombat(state.autocombat, terminalCount > 0 ? static_cast<std::size_t>(terminalCount) : 0);
+    runtime.initAutocombat(state.autocombat, terminalCount > 0 ? static_cast<std::size_t>(terminalCount) : 0);
 
     runtime.selectMessageFile(state.messageFiles.text);
     declareCharacterEditorAreas(runtime);
@@ -349,11 +355,11 @@ void init_wccmmud(ModuleInitializationState &state, ModuleInitializationRuntime 
     }
 
     (void)database_update_required();
-    register_wccmmud_agent(runtime);
+    runtime.initRegisterAgent();
     state.systemCycle.callback = runtime.installMajorMudSystemCycle();
     runtime.resetMessageFile();
 
-    detect_subbbs_support(state.subbbsSupported, runtime, runtime, "tcplibm.msg");
+    runtime.initDetectSubbbs(state.subbbsSupported);
     runtime.registerTextVariable("MUDCHARINFO");
 
     state.systemCycle.flags |= 1u;
@@ -361,7 +367,45 @@ void init_wccmmud(ModuleInitializationState &state, ModuleInitializationRuntime 
     runtime.generateTopList();
     runtime.buildKaiPowerCache();
     state.initialized = true;
-    initialize_vacation_module(state.vacation, runtime);
+    runtime.initVacation(state.vacation);
+}
+
+void ModuleInitializationRuntime::initReloadOptions(RuntimeOptionSettings &settings, CurrencyNames &names,
+                                                    std::uint8_t policy)
+{
+    reload_runtime_options(settings, names, policy, *this);
+}
+
+bool ModuleInitializationRuntime::initApplyActivation(const char *code, std::int32_t productId,
+                                                      const char *turnNumber, ActivationState &activation,
+                                                      RegistrationEncodingState &encoding)
+{
+    return apply_activation_code(code, productId, turnNumber, activation, encoding, *this);
+}
+
+void ModuleInitializationRuntime::initAllocateBuffers(BufferAllocationState &buffers)
+{
+    allocate_buffers(buffers, *this);
+}
+
+void ModuleInitializationRuntime::initRegisterAgent()
+{
+    register_wccmmud_agent(*this);
+}
+
+void ModuleInitializationRuntime::initDetectSubbbs(bool &supported)
+{
+    detect_subbbs_support(supported, *this, *this, "tcplibm.msg");
+}
+
+void ModuleInitializationRuntime::initVacation(VacationState &vacation)
+{
+    initialize_vacation_module(vacation, *this);
+}
+
+void ModuleInitializationRuntime::initAutocombat(AutocombatState &autocombat, std::size_t terminalCount)
+{
+    init_autocombat(autocombat, terminalCount);
 }
 
 } // namespace wccmmud

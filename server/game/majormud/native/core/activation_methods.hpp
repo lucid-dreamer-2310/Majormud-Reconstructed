@@ -37,6 +37,14 @@ class ActivationRuntime : public DemoPeriodRuntime
 {
     public:
         ~ActivationRuntime() override = default;
+
+        // Host development policy (development.bypass_activation, 2026-11-08): when true,
+        // init__wccmmud treats the activation check as passed and never calls the native
+        // routine. Not original behavior; the native routine stays available for comparison.
+        virtual bool activationBypassed() const
+        {
+            return false;
+        }
 };
 
 // Recovered semantic names for the hard-coded BBS turn-number recognizers at

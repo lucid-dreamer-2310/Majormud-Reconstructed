@@ -9,6 +9,7 @@
 #include "spell_effect_methods.hpp"
 
 #include <cstdint>
+#include <string>
 
 namespace wccmmud
 {
@@ -50,6 +51,23 @@ class LoadPlayerRuntime : public PlayerRecords,
         virtual PlayerCreationScratch &playerRuntimeScratch(int user) = 0;
         virtual std::uint16_t today() = 0;
         virtual bool addonIsAvailable(std::uint32_t mapNumber) = 0;
+
+        // Direct native calls of load_player. Hosts keep these defaults; a check
+        // overrides them to compare load_player with its children controlled.
+        virtual void loadReduceLevel(PlayerRecord &player);                             // 00414c39
+        virtual GangRecord *loadGangData(GangCache &gangs, const char *name);           // 0043390a
+        virtual void loadTerminateSpell(int user, PlayerRecord *player, const SpellRecord *spell,
+                                        std::int32_t defaultValue);                    // 00449f4d
+        virtual void loadRollStats(int user, LoadPlayerServices &services);             // 0041a2d1
+        virtual void loadSecondaryStats(int user, LoadPlayerServices &services);        // 0041a424
+        virtual void loadUpdateWeight(PlayerRecord &player, int user, LoadPlayerServices &services); // 0046f064
+        virtual std::uint32_t loadBankbookBalance(int user, BankbookCache &bankbooks); // 00433462
+        virtual void loadRemoveBankbooks(int user, BankbookCache &bankbooks);           // 00433279
+        virtual void loadConvertAbilities(PlayerRecord *player);                        // 00414d23
+        virtual void loadUpdateWornItems(PlayerRecord &player, int user, LoadPlayerServices &services); // 00414b38
+        virtual std::string loadClassTitle(std::uint32_t classId, std::int32_t level, std::uint8_t sex,
+                                           LoadPlayerServices &services);              // 0046d968
+        virtual void loadPermanentStatline(PlayerRecord &player, LoadPlayerServices &services); // 0047253c
 };
 
 // Original load_player's reset of following, party slots/rank, and queued

@@ -65,6 +65,30 @@ class MatchedActionRuntime : public ActionPrimitives,
                                                     const char *substitution) = 0;
         virtual void performRemoteExitAction(RoomRecord *room, std::uint32_t message, std::int32_t action,
                                              std::int32_t exit) = 0;
+
+        // Direct native calls of perform_matched_action. Hosts keep these defaults;
+        // a check overrides them to compare the interpreter with its children controlled.
+        virtual std::uint8_t matchedPrice(int user, PlayerRecord *player, const char *command, char *&next,
+                                          MatchedActionServices &services, const MatchedActionSettings &settings);
+        virtual std::uint8_t matchedTeleport(int user, PlayerRecord &player, const char *command, char *&next);
+        virtual std::uint8_t matchedNeedMonster(int user, PlayerRecord &player, const char *command, char *&next,
+                                                MatchedActionServices &services);
+        virtual std::uint8_t matchedSkill(int user, PlayerRecord &player, const char *command, char *&next,
+                                          std::uint8_t mode, MatchedActionServices &services);
+        virtual std::uint8_t matchedCheckSpell(int user, PlayerRecord &player, const char *command, char *&next,
+                                               MatchedActionServices &services);
+        virtual std::uint8_t matchedFlag(int user, PlayerRecord &player, const char *command, char *&next,
+                                         MatchedActionServices &services);
+        virtual std::uint8_t matchedLearnSpell(int user, PlayerRecord &player, const char *command, char *&next,
+                                               MatchedActionServices &services);
+        virtual std::uint8_t matchedRandomText(int user, std::uint32_t block, MatchedActionServices &services);
+        virtual void matchedMessage(std::uint32_t message, int user, const PlayerRecord *player,
+                                    MatchedActionServices &services);
+        virtual bool matchedAddAbility(PlayerRecord *player, std::int16_t ability, std::int16_t value);
+        virtual void matchedAddSpell(int user, std::uint32_t spell);
+        virtual void matchedPurgeSpell(PlayerRecord &player, std::uint32_t spell);
+        virtual bool matchedHasAbility(std::uint32_t ability, int user);
+        virtual std::int32_t matchedAbilityValue(std::uint32_t ability, int user);
 };
 
 // 00470209. commands must be writable: the DLL temporarily replaces each ':'

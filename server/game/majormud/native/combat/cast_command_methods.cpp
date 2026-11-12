@@ -44,6 +44,39 @@ std::string formatted(std::string_view beginning, const char *argument, std::str
 
 std::uint32_t cmd_cast(PlayerRecord *player, std::uint32_t command, int argumentOffset, CastCommandServices &services)
 {
+    class Children final : public CastCommandChildren
+    {
+        public:
+            explicit Children(CastCommandServices &services) : m_services(services)
+            {
+            }
+            const SpellRecord *findSpellInSpellbook(int user, char *query, int *wordCount, bool allowFullName,
+                                                    int *matchCount) override
+            {
+                return find_spell_in_spellbook(user, query, wordCount, allowFullName, matchCount, m_services.players,
+                                               m_services.spells, m_services.text, m_services.options,
+                                               m_services.runtime);
+            }
+            bool userCanUseSpell(const PlayerRecord *player, const SpellRecord *spell) override
+            {
+                return user_can_use_spell(player, spell, m_services.classes, m_services.spells, m_services.equipment,
+                                          m_services.runtime);
+            }
+            bool isCombattingUser(int, int) override
+            {
+                return false;
+            }
+
+        private:
+            CastCommandServices &m_services;
+    };
+    Children children(services);
+    return cmd_cast(player, command, argumentOffset, services, children);
+}
+
+std::uint32_t cmd_cast(PlayerRecord *player, std::uint32_t command, int argumentOffset, CastCommandServices &services,
+                       CastCommandChildren &children)
+{
     auto &r = services.runtime;
     const int user = r.currentUser();
     if (!player)
@@ -122,9 +155,8 @@ std::uint32_t cmd_cast(PlayerRecord *player, std::uint32_t command, int argument
     r.rstrin();
     int matchedWords = 0;
     int matchCount = 0;
-    const auto *knownSpell =
-        find_spell_in_spellbook(user, r.argument(argumentOffset), &matchedWords, argumentOffset != 0, &matchCount,
-                                services.players, services.spells, services.text, services.options, r);
+    const auto *knownSpell = children.findSpellInSpellbook(user, r.argument(argumentOffset), &matchedWords,
+                                                           argumentOffset != 0, &matchCount);
     if (r.diagnosticMode(user))
     {
         tell(r, user,
@@ -144,7 +176,7 @@ std::uint32_t cmd_cast(PlayerRecord *player, std::uint32_t command, int argument
     }
 
     auto *spell = r.allocGetSpellData(knownSpell->number);
-    if (!user_can_use_spell(player, spell, services.classes, services.spells, services.equipment, r))
+    if (!children.userCanUseSpell(player, spell))
     {
         tell(r, user, "You may not cast this spell.\r");
         r.freeSpellData(spell);
@@ -188,13 +220,15 @@ std::uint32_t cmd_cast(PlayerRecord *player, std::uint32_t command, int argument
     }
     else
     {
-        breakCombat(r, user);
+        // Every target type breaks combat; the player target asks is_combatting_user first.
         switch (targetType)
         {
         case 1:
         {
-            // TODO: fix — the native is_combatting_user test only sets a flag
-            // that was already one. Preserve the resulting true cast argument.
+            // 00461724 asks is_combatting_user first; the answer only sets a flag
+            // that is already one, so the cast argument below is always true.
+            (void)children.isCombattingUser(user, static_cast<int>(target));
+            breakCombat(r, user);
             auto *other = services.players.get_player(static_cast<int>(target));
             if (!other || other->movementBlockAt5F6 == 0 || (player->flagsAt6F4 & 0x2000u) != 0)
             {
@@ -207,15 +241,19 @@ std::uint32_t cmd_cast(PlayerRecord *player, std::uint32_t command, int argument
             break;
         }
         case 2:
+            breakCombat(r, user);
             r.castMonsterTarget(spell, user, target, false);
             break;
         case 8:
+            breakCombat(r, user);
             r.castItemTarget(spell, user, target, false);
             break;
         case 4:
+            breakCombat(r, user);
             tell(r, user, formatted("You are not carrying ", targetName, ".\r"), kRedPrompt);
             break;
         default:
+            breakCombat(r, user);
             tell(r, user, "Why would you want to cast a spell on that?\r", kRedPrompt);
             break;
         }

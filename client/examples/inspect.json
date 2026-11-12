@@ -1,6 +1,0 @@
-[
-  {"action": "connect", "host": "127.0.0.1", "port": 2323},
-  {"action": "wait", "text": "Account name:", "timeout": 10},
-  {"action": "snapshot", "name": "login"},
-  {"action": "disconnect"}
-]

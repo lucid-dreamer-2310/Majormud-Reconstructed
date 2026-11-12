@@ -40,6 +40,13 @@ class SellItemRuntime : public RoomBroadcast,
         virtual ItemRecord *findItemInInventory(int user, const char *query, std::int32_t &uses,
                                                 std::int32_t &matchedWords, std::uint8_t &slot,
                                                 std::int32_t &matchCount, std::uint32_t flags) = 0;
+        // Verified children of sell_item, separable so a check can record them; the defaults call the production
+        // methods with this runtime.
+        virtual std::uint8_t terminateMultipleMatches(std::uint8_t discard, MultipleOptions &options);
+        virtual bool itemHasAbility(std::uint32_t ability, const ItemRecord *item);
+        virtual void cleanupCurrency(int user, CurrencyRates rates);
+        virtual bool removeItemFromInventory(int user, std::uint32_t itemNumber, std::int32_t &uses);
+        virtual bool addLogicalToRoom(ItemRecord *item, std::uint32_t map, std::uint32_t room);
 };
 void sell_item(std::uint32_t shopNumber, const char *query, bool appraiseOnly, MultipleOptions &options,
                const CurrencyNames &currencyNames, SellItemRuntime &runtime, CurrencyRates rates = {});
@@ -66,6 +73,21 @@ class BuyItemRuntime : public GangShopDepositRuntime,
         virtual void trainLevel(int user) = 0;
         virtual void tell_room(std::uint32_t map, std::uint32_t room, int argument3, int argument4, int argument5,
                                std::uint8_t argument6, std::uint8_t argument7, std::uint8_t argument8) = 0;
+        // Verified children of buy_item, separable so a check can record them; the defaults call the production
+        // methods with this runtime.
+        virtual const ItemRecord *shopItemFromName(const char *query, const ShopRecord *shop, int *matchCount,
+                                                   MultipleOptions &options);
+        virtual GangRecord *gangData(GangCache &gangs, const char *name);
+        virtual bool checkCurrency(int user, Currency requested, CurrencyRates rates);
+        virtual bool deductCurrency(int user, Currency requested, bool describe, const CurrencyNames &names,
+                                    CurrencyRates rates);
+        virtual bool itemHasAbility(std::uint32_t ability, std::uint32_t itemNumber);
+        virtual bool spellHasAbility(std::uint32_t ability, const SpellRecord &spell);
+        virtual void terminateSpell(int user, PlayerRecord &player, const SpellRecord &spell, std::int32_t value);
+        virtual bool removeLogicalFromRoom(ItemRecord *item, std::uint32_t map, std::uint32_t room);
+        virtual bool addLogicalToRoom(ItemRecord *item, std::uint32_t map, std::uint32_t room);
+        virtual bool addItemToInventory(int user, ItemRecord *item);
+        virtual void depositGangLeadersAccount(ShopRecord *shop, std::uint32_t copper, BankbookCache *bankbooks);
 };
 
 // 0041b86f. Purchase one shop item or invoke the type-five/type-eight service.
@@ -87,6 +109,13 @@ class UnstockCommandRuntime : public RoomBroadcast,
         virtual const char *argument(std::size_t index) const = 0;
         virtual void rstrin() = 0;
         virtual bool diagnosticsEnabled(int user) const = 0;
+        // Verified children of cmd_unstock, separable so a check can record them; the defaults call the production
+        // methods with this runtime.
+        virtual std::int32_t itemAbilityValue(std::uint32_t ability, std::uint32_t itemNumber);
+        virtual const ItemRecord *shopItemFromName(const char *query, const ShopRecord *shop, int &matchCount,
+                                                   MultipleOptions &options);
+        virtual bool addItemToInventory(int user, ItemRecord *item);
+        virtual int addItemToRoom(std::uint32_t room, std::uint32_t map, std::uint32_t item);
 };
 std::uint32_t cmd_unstock(PlayerRecord *player, MultipleOptions &options, UnstockCommandRuntime &runtime);
 
@@ -109,6 +138,16 @@ class StockCommandRuntime : public InventorySearchRuntime,
         virtual void prfGangShopSlot(int slot, std::string_view itemNumber) = 0;
         virtual void tell_room(std::uint32_t map, std::uint32_t room, int argument3, int argument4, int argument5,
                                std::uint8_t argument6, std::uint8_t argument7, std::uint8_t argument8) = 0;
+        // Verified children of cmd_stock, separable so a check can record them; the defaults call the production
+        // methods with this runtime.
+        virtual bool itemHasAbilityByNumber(std::uint32_t ability, std::uint32_t itemNumber);
+        virtual std::int32_t itemAbilityValue(std::uint32_t ability, std::uint32_t itemNumber);
+        virtual bool itemHasAbility(std::uint32_t ability, const ItemRecord *item);
+        virtual const ItemRecord *findItemInInventory(int user, char *query, std::int32_t &uses, int &matchedWords,
+                                                      std::uint8_t &slot, int &matchCount, std::uint32_t flags,
+                                                      MultipleOptions &options);
+        virtual std::uint8_t terminateMultipleMatches(std::uint8_t discard, MultipleOptions &options);
+        virtual bool removeItemFromInventory(int user, std::uint32_t itemNumber, std::int32_t &uses);
 };
 std::uint32_t cmd_stock(PlayerRecord *player, MultipleOptions &options, StockCommandRuntime &runtime);
 

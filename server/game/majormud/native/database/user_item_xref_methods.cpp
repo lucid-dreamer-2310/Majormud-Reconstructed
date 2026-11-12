@@ -1,7 +1,5 @@
 #include "user_item_xref_methods.hpp"
 
-#include "equipment_methods.hpp"
-
 #include <string>
 
 namespace wccmmud
@@ -46,16 +44,16 @@ void removeLimitedItems(PlayerRecord &player, UserItemXrefRuntime &runtime, Reco
         {
             if (wornId == item->number)
             {
-                unequip_apply_item_abilities(-1, &player, item);
+                runtime.unequipItemAbilities(player, *item);
                 wornId = 0;
             }
         }
         if (player.weaponHand == item->number)
         {
-            unequip_apply_item_abilities(-1, &player, item);
+            runtime.unequipItemAbilities(player, *item);
             player.weaponHand = 0;
         }
-        remove_logical_from_user(item, player.bbsName, owners, ownerRuntime);
+        runtime.removeLogicalFromUser(*item, player, owners, ownerRuntime);
     }
     for (std::size_t slot = 0; slot < 50; ++slot)
     {
@@ -76,11 +74,11 @@ void removeLimitedItems(PlayerRecord &player, UserItemXrefRuntime &runtime, Reco
         {
             if (wornId == item->number)
             {
-                unequip_apply_item_abilities(-1, &player, item);
+                runtime.unequipItemAbilities(player, *item);
                 wornId = 0;
             }
         }
-        remove_logical_from_user(item, player.bbsName, owners, ownerRuntime);
+        runtime.removeLogicalFromUser(*item, player, owners, ownerRuntime);
     }
 }
 
@@ -98,7 +96,7 @@ bool hasLimitedItems(const PlayerRecord &player, UserItemXrefRuntime &runtime)
         {
             return;
         }
-        runtime.append("\b" + std::string(player.bbsName) + ":" + item->name + " (" + std::to_string(item->gameLimit) +
+        runtime.append("\b" + std::string(player.bbsName) + ":" + item->name + " (" + std::to_string(static_cast<std::uint16_t>(item->gameLimit)) +
                        ") \r ");
         found = true;
     };
@@ -179,8 +177,10 @@ void xref_users_items_polling_routine(UserCleanupScanState &state, UserItemXrefR
     const auto lastPlayedDate = static_cast<std::uint16_t>(next.publicValueAt7C6);
     runtime.append(kErasePrompt);
     runtime.append("\rUser " + std::string(next.bbsName) + ", game-id " + next.name + "\r");
-    runtime.append("Race " + runtime.raceName(next.raceId) + ", Class " + runtime.className(next.classId) + ", EP " +
-                   std::to_string(next.legalScore) + "\r");
+    // The DLL looks the class name up before the race name.
+    const auto className = runtime.className(next.classId);
+    const auto raceName = runtime.raceName(next.raceId);
+    runtime.append("Race " + raceName + ", Class " + className + ", EP " + std::to_string(next.legalScore) + "\r");
     runtime.append("Total Time played: " + std::to_string(next.characterLifeAt7C0) + " minutes\r");
     runtime.append("Last played on " + runtime.dateText(lastPlayedDate) + " (" +
                    std::to_string(runtime.daysSince(lastPlayedDate)) + " days ago)\r");

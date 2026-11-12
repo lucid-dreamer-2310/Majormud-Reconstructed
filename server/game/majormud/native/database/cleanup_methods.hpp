@@ -37,6 +37,18 @@ class GameCleanupRuntime : public PlayerRecords,
     public:
         virtual void serviceHost(std::int32_t mode) = 0;    // FUN_0040af71
         virtual bool cleanupDiagnosticsEnabled() const = 0; // DAT_004790d4
+
+        // Direct native calls of ljngame_mcurou. Hosts keep these defaults; a check
+        // overrides them to compare the cleanup with its children controlled.
+        virtual bool cleanupItemHasAbility(std::uint32_t ability, std::uint32_t itemNumber,
+                                           const ItemRecord *item); // 0043dadd
+        virtual std::int32_t cleanupItemAbilityValue(std::uint32_t ability, std::uint32_t itemNumber,
+                                                     const ItemRecord *item); // 0043da8e
+        virtual void cleanupRemoveInventoryItem(int user, std::uint32_t itemNumber, std::int32_t *uses,
+                                                PlayerRecord *player); // 0041b2c8
+        virtual void cleanupRemoveRoomItem(std::uint32_t room, std::uint32_t map, const char *name,
+                                           std::uint8_t *wasHidden, std::int32_t *uses); // 0041d1ff
+        virtual void cleanupSaveBuffers(const BufferAllocationState &buffers); // 00431b86
 };
 
 // 004091fd, exported as _ljngame_mcurou. This is the scheduled full game

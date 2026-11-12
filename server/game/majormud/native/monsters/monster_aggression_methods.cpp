@@ -27,7 +27,7 @@ void incrementTargetCounter(PlayerRecord &player)
 bool canTarget(PlayerRecord *player, std::uint32_t room, std::uint32_t map, MonsterRecord &monster,
                MonsterAggressionRuntime &runtime)
 {
-    return monster_can_target_player(player, room, map, monster, runtime, runtime, runtime);
+    return runtime.aggressionCanTarget(player, room, map, monster);
 }
 
 void attackPlayer(MonsterRecord &monster, int user, PlayerRecord &player, MonsterAggressionRuntime &runtime)
@@ -62,7 +62,7 @@ void attackOrdinaryUnownedMonster(MonsterRecord &monster, std::uint32_t room, st
 
         bool eligible = true;
         if (monster.stateAt106 == 6 && player->legalScore > 39 &&
-            !is_combatting_monster(user, static_cast<int>(monster.number), combat))
+            !runtime.aggressionCombattingMonster(user, static_cast<int>(monster.number), combat))
         {
             eligible = false;
         }
@@ -107,7 +107,7 @@ void attackKindFiveUnownedMonster(MonsterRecord &monster, std::uint32_t room, st
             continue;
         }
 
-        bool shouldAttack = is_combatting_monster(user, static_cast<int>(monster.number), combat);
+        bool shouldAttack = runtime.aggressionCombattingMonster(user, static_cast<int>(monster.number), combat);
         if (!shouldAttack && monster.stateAt106 == 6)
         {
             if (player->legalScore < 40)
@@ -121,7 +121,7 @@ void attackKindFiveUnownedMonster(MonsterRecord &monster, std::uint32_t room, st
             {
                 // Native repeats this query but leaves shouldAttack false even
                 // if the second call observes a true result.
-                if (!is_combatting_monster(user, static_cast<int>(monster.number), combat))
+                if (!runtime.aggressionCombattingMonster(user, static_cast<int>(monster.number), combat))
                 {
                     shouldAttack = false;
                 }
@@ -149,8 +149,8 @@ void processUnownedMonster(MonsterRecord &monster, std::uint32_t room, std::uint
 {
     if (monster.travelDestinationAt88 != 0)
     {
-        const auto direction = dir_monster_travelling_coord(monster.travelDestinationAt88, monster.roomNumber,
-                                                            monster.mapNumber, runtime, runtime);
+        const auto direction =
+            runtime.aggressionTravelDirection(monster.travelDestinationAt88, monster.roomNumber, monster.mapNumber);
         if (direction == -1)
         {
             if (monster.attackBlockAt116 == 0)
@@ -199,8 +199,8 @@ void processOwnedMonster(MonsterRecord &monster, int ownerUser, std::uint32_t ro
                 continue;
             }
             auto *player = runtime.get_player(user);
-            if (!canTarget(player, room, map, monster, runtime) || !is_inside_autocombat(user, combat) ||
-                !is_combatting_user(user, ownerUser, combat))
+            if (!canTarget(player, room, map, monster, runtime) || !runtime.aggressionInsideAutocombat(user, combat) ||
+                !runtime.aggressionCombattingUser(user, ownerUser, combat))
             {
                 continue;
             }
@@ -235,13 +235,46 @@ void processOwnedMonster(MonsterRecord &monster, int ownerUser, std::uint32_t ro
         return;
     }
 
-    if (is_inside_autocombat(ownerUser, combat))
+    if (runtime.aggressionInsideAutocombat(ownerUser, combat))
     {
-        dispatch_monster_autocombat(ownerUser, monster, combat, runtime, runtime);
+        runtime.aggressionDispatchAutocombat(ownerUser, monster, combat);
     }
 }
 
 } // namespace
+
+bool MonsterAggressionRuntime::aggressionCanTarget(PlayerRecord *player, std::uint32_t room, std::uint32_t map,
+                                                   MonsterRecord &monster)
+{
+    return monster_can_target_player(player, room, map, monster, *this, *this, *this);
+}
+
+int MonsterAggressionRuntime::aggressionTravelDirection(std::uint32_t destination, std::uint32_t room,
+                                                        std::uint32_t map)
+{
+    return dir_monster_travelling_coord(destination, room, map, *this, *this);
+}
+
+bool MonsterAggressionRuntime::aggressionInsideAutocombat(int user, const AutocombatState &combat)
+{
+    return is_inside_autocombat(user, combat);
+}
+
+bool MonsterAggressionRuntime::aggressionCombattingUser(int user, int target, const AutocombatState &combat)
+{
+    return is_combatting_user(user, target, combat);
+}
+
+bool MonsterAggressionRuntime::aggressionCombattingMonster(int user, int monster, const AutocombatState &combat)
+{
+    return is_combatting_monster(user, monster, combat);
+}
+
+void MonsterAggressionRuntime::aggressionDispatchAutocombat(int user, MonsterRecord &monster,
+                                                            const AutocombatState &combat)
+{
+    dispatch_monster_autocombat(user, monster, combat, *this, *this);
+}
 
 // 00423863. The outer shuffled-user scan means a shared room can be visited
 // more than once in one pass, exactly as in the DLL.

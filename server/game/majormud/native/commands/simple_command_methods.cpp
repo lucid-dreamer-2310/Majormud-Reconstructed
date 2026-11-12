@@ -38,6 +38,33 @@ std::string formatSplitExperience(std::uint32_t billions, std::uint32_t remainde
     return text;
 }
 
+// The imported _atol as the commands see it: leading white space, one optional sign, then decimal digits
+// accumulated in a DWORD that wraps instead of clamping.
+std::int32_t wrappingAtol(const char *text)
+{
+    const auto *cursor = reinterpret_cast<const unsigned char *>(text);
+    while (*cursor == ' ' || (*cursor >= 9 && *cursor <= 13))
+    {
+        ++cursor;
+    }
+    const bool negative = *cursor == '-';
+    if (negative || *cursor == '+')
+    {
+        ++cursor;
+    }
+    std::uint32_t bits = 0;
+    while (*cursor >= '0' && *cursor <= '9')
+    {
+        bits = bits * 10u + static_cast<std::uint32_t>(*cursor - '0');
+        ++cursor;
+    }
+    if (negative)
+    {
+        bits = 0u - bits;
+    }
+    return bits <= 0x7fffffffu ? static_cast<std::int32_t>(bits) : -1 - static_cast<std::int32_t>(0xffffffffu - bits);
+}
+
 struct ConversationTarget
 {
         std::uint32_t number = 0;
@@ -141,11 +168,10 @@ bool consume_inventory_item(PlayerRecord *player, std::int32_t context, std::uin
     return true;
 }
 
+// One native prf: "<lead>%s.\r" with the direction name.
 void appendDisarmResult(std::string_view lead, std::string_view direction, DisarmCommandRuntime &runtime)
 {
-    runtime.append(lead);
-    runtime.append(direction);
-    runtime.append(".\r");
+    runtime.append(std::string(lead) + std::string(direction) + ".\r");
 }
 
 void sendDisarmFailure(std::string_view direction, DisarmCommandRuntime &runtime)
@@ -172,8 +198,7 @@ void appendDisarmMessage(const MessageRecord &message, const PlayerRecord &playe
     runtime.tell_room(player.mapNumber, room.exitRooms[direction], runtime.currentUser(), -1, 0, 1, 1, 0xff);
 
     runtime.append(disarmClearGreen);
-    runtime.append(message_line(message, 1));
-    runtime.append("\r");
+    runtime.append(std::string(message_line(message, 1)) + "\r"); // one native prf("%s\r")
     runtime.tell_user(runtime.currentUser());
 }
 
@@ -353,7 +378,7 @@ bool cmd_rob(PlayerRecord *player, PlayerRecords &players, MultipleOptions &opti
     if (runtime.argumentCount() == 1)
     {
         runtime.append(brightRed);
-        runtime.append("Syntax: ROB {user/monster} [item]\r");
+        runtime.append("Syntax: ROB {user/monster}\r"); // 00488f1e
         runtime.tell_user(user);
         return true;
     }
@@ -386,12 +411,12 @@ bool cmd_rob(PlayerRecord *player, PlayerRecords &players, MultipleOptions &opti
         if (victim->movementBlockAt5F6 == 0 || (player->flagsAt6F4 & 0x2000u) != 0)
         {
             runtime.addDelay(user, 1);
-            rob_user(static_cast<int>(target), nullptr, options, runtime);
+            runtime.robUser(static_cast<int>(target), nullptr, options);
         }
         else
         {
             runtime.append(clearBrightRed);
-            runtime.append("You don't see that anywhere.\r");
+            runtime.append("You don't see that anywhere!\r"); // 00488f69
             runtime.tell_user(user);
         }
         break;
@@ -411,15 +436,21 @@ bool cmd_rob(PlayerRecord *player, PlayerRecords &players, MultipleOptions &opti
         break;
     default:
         runtime.append(clearBrightRed);
-        runtime.append("You don't see that anywhere.\r");
+        runtime.append("You don't see that anywhere!\r"); // 00488f69
         runtime.tell_user(user);
         break;
     }
     return true;
 }
 
+std::int32_t MarkupCommandRuntime::atol(const char *text)
+{
+    return wrappingAtol(text);
+}
+
 // 00453715. Ability 184 on any inventory item must equal the room's gang-shop
-// key value. The requested percentage is clamped to the unsigned range 0..1000.
+// key value. The requested percentage is clamped to the unsigned range 0..1000;
+// the original parses margv[1] again for each test it reaches.
 bool cmd_markup(PlayerRecord *player, RoomRecords &rooms, ShopRecords &shops, ItemRecords &items,
                 MarkupCommandRuntime &runtime)
 {
@@ -475,21 +506,20 @@ bool cmd_markup(PlayerRecord *player, RoomRecords &rooms, ShopRecords &shops, It
     player->flagsAt6F4 &= static_cast<std::uint16_t>(~0x0004u);
     player->movementBlockAt5F6 = 0;
     runtime.rstrin();
-    auto value = std::atol(runtime.argument(1));
-    if (value < 0)
+    const char *text = runtime.argument(1);
+    std::uint16_t percent = 0;
+    if (runtime.atol(text) >= 0)
     {
-        value = 0;
+        percent = 1000;
+        if (runtime.atol(text) < 1000)
+        {
+            percent = static_cast<std::uint16_t>(runtime.atol(text));
+        }
     }
-    if (value >= 1000)
-    {
-        value = 1000;
-    }
-    shop->markupPercentAtD2 = static_cast<std::uint16_t>(value);
+    shop->markupPercentAtD2 = percent;
     shop->dirtyAt1DC = 1;
     runtime.append(clearWhite);
-    runtime.append("New gang shop markup value set to ");
-    runtime.append(std::to_string(shop->markupPercentAtD2));
-    runtime.append(" percent.\r");
+    runtime.append("New gang shop markup value set to " + std::to_string(shop->markupPercentAtD2) + " percent.\r");
     runtime.tell_user(user);
     return true;
 }
@@ -724,24 +754,30 @@ std::uint32_t cmd_lock(PlayerRecord *player, LockCommandRuntime &runtime)
     player->flagsAt6F4 &= 0xfbffu;
     player->flagsAt7C8 &= 0xfeffu;
 
+    // Native strings: 0048a5bf, 004888d8 + 0048a603/0048a6e4, 00488d16/33/52,
+    // 0048a61d/636/667/680, 0048893e + 0048a6b1.
     if (runtime.isInsideAutocombat(user) || runtime.isBeingAttacked(user) || player->sneakBlockAt6F0 >= 1 ||
         runtime.monsterCouldAttack(-1, *player))
     {
-        runtime.append("You may not lock doors or gates while in combat.\r");
+        runtime.append("You may not lock doors or gates while attacking or being attacked!\r");
         runtime.tell_user(user);
         return 1;
     }
     if (runtime.argumentCount() == 1)
     {
-        runtime.append("Syntax: LOCK [Direction]\r");
+        runtime.append(brightRed);
+        runtime.append("Syntax: LOCK {Direction}\r");
         runtime.tell_user(user);
         return 1;
     }
 
     std::int32_t direction = 0;
+    // The DLL tests only `direction < 10` (signed); parse_command never yields a
+    // negative command code, so the extra negative guard is unreachable.
     if (runtime.parseCommand(direction, runtime.argument(1)) == 0 || direction < 0 || direction >= 10)
     {
-        runtime.append("Syntax: LOCK [direction]\r");
+        runtime.append(brightRed);
+        runtime.append("Syntax: LOCK {direction}\r");
         runtime.tell_user(user);
         return 1;
     }
@@ -755,19 +791,18 @@ std::uint32_t cmd_lock(PlayerRecord *player, LockCommandRuntime &runtime)
     const auto exit = static_cast<std::size_t>(direction);
     if (room->exitRooms[exit] == 0)
     {
+        runtime.append(brightRed);
         if (exit == 8)
         {
-            runtime.append("There are no exits upwards.\r");
+            runtime.append("There are no exits upwards!\r");
         }
         else if (exit == 9)
         {
-            runtime.append("There are no exits downwards.\r");
+            runtime.append("There are no exits downwards!\r");
         }
         else
         {
-            runtime.append("There are no exits to the ");
-            runtime.append(direction_name(exit));
-            runtime.append(".\r");
+            runtime.append(std::string("There are no exits to the ") + direction_name(exit) + "!\r");
         }
         runtime.tell_user(user);
         return 1;
@@ -795,8 +830,8 @@ std::uint32_t cmd_lock(PlayerRecord *player, LockCommandRuntime &runtime)
     {
         if (room->exitParameters[exit] != 1)
         {
-            runtime.append(type == 7 ? "You must close the door before you can lock it.\r"
-                                     : "You must close the gate before you can lock it.\r");
+            runtime.append(type == 7 ? "You must close the door before you may lock it.\r"
+                                     : "You must close the gate before you may lock it.\r");
             runtime.tell_user(user);
             return 1;
         }
@@ -811,7 +846,7 @@ std::uint32_t cmd_lock(PlayerRecord *player, LockCommandRuntime &runtime)
     {
         if (room->exitStates[exit] != 1)
         {
-            runtime.append("You must close the door before you can lock it.\r");
+            runtime.append("You must close the door before you may lock it.\r");
             runtime.tell_user(user);
             return 1;
         }
@@ -830,7 +865,8 @@ std::uint32_t cmd_lock(PlayerRecord *player, LockCommandRuntime &runtime)
         return 1;
     }
 
-    runtime.append("There is no benefit to locking it.\r");
+    runtime.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]");
+    runtime.append("There is no benefit to locking in that direction.\r");
     runtime.tell_user(user);
     return 1;
 }
@@ -925,29 +961,23 @@ std::uint32_t cmd_picklock(PlayerRecord *player, ExitUpdateQueue &updates, Pickl
     };
     const auto successOutput = [&]
     {
-        const auto object = room->exitTypes[direction] == 11 ? std::string_view("gate") : std::string_view("door");
-        runtime.append("You see ");
-        runtime.append(player->characterName.first);
-        runtime.append(" pick the lock on the ");
-        runtime.append(object);
+        // One native prf per line: the room line (three formats) and the unlock line.
+        const std::string object = room->exitTypes[direction] == 11 ? "gate" : "door";
+        const std::string lead = "You see " + std::string(player->characterName.first) + " pick the lock on the " + object;
         if (direction == 8)
         {
-            runtime.append(" above you.\r");
+            runtime.append(lead + " above you.\r");
         }
         else if (direction == 9)
         {
-            runtime.append(" below you.\r");
+            runtime.append(lead + " below you.\r");
         }
         else
         {
-            runtime.append(" to the ");
-            runtime.append(direction_name(direction));
-            runtime.append(".\r");
+            runtime.append(lead + " to the " + direction_name(direction) + ".\r");
         }
         runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
-        runtime.append("You successfully unlocked the ");
-        runtime.append(object);
-        runtime.append(".\r");
+        runtime.append("You successfully unlocked the " + object + ".\r");
         runtime.tell_user(user);
     };
 
@@ -1062,23 +1092,17 @@ std::uint32_t cmd_close(PlayerRecord *player, CloseCommandRuntime &runtime)
     player->flagsAt6F4 &= 0xfffbu;
     player->movementBlockAt5F6 = 0;
     const auto type = room->exitTypes[exit];
+    // Every message is one native prf; the bright-red prefix is its own prf.
     const auto tellLocalRoom = [&](std::string_view object)
     {
-        runtime.append("You see ");
-        runtime.append(player->name);
-        runtime.append(" close the ");
-        runtime.append(object);
-        runtime.append(" to the ");
-        runtime.append(direction_name(exit));
-        runtime.append(".\r");
+        runtime.append("You see " + std::string(player->name) + " close the " + std::string(object) + " to the " +
+                       direction_name(exit) + ".\r");
         runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
     };
     const auto rejectNotOpen = [&](std::string_view object)
     {
         runtime.append(brightRed);
-        runtime.append("That ");
-        runtime.append(object);
-        runtime.append(" is not open. Closing it will do nothing!\r");
+        runtime.append("That " + std::string(object) + " is not open. Closing it will do nothing!\r");
         runtime.tell_user(user);
     };
 
@@ -1101,17 +1125,11 @@ std::uint32_t cmd_close(PlayerRecord *player, CloseCommandRuntime &runtime)
         {
             adjacent->dirty = 1;
             adjacent->exitParameters[reverse] = 1;
-            runtime.append("The ");
-            runtime.append(object);
-            runtime.append(" to the ");
-            runtime.append(direction_name(reverse));
-            runtime.append(" just closed.\r");
+            runtime.append("The " + std::string(object) + " to the " + direction_name(reverse) + " just closed.\r");
             runtime.tell_room(adjacent->mapNumber, adjacent->roomNumber, user, -1, 0, 1, 1, 0xff);
         }
         tellLocalRoom(object);
-        runtime.append("The ");
-        runtime.append(object);
-        runtime.append(" is now closed.\r");
+        runtime.append("The " + std::string(object) + " is now closed.\r");
         runtime.tell_user(user);
         return 1;
     }
@@ -1135,9 +1153,7 @@ std::uint32_t cmd_close(PlayerRecord *player, CloseCommandRuntime &runtime)
         {
             adjacent->dirty = 1;
             adjacent->exitStates[reverse] = 1;
-            runtime.append("The door to the ");
-            runtime.append(direction_name(reverse));
-            runtime.append(" just closed.\r");
+            runtime.append("The door to the " + std::string(direction_name(reverse)) + " just closed.\r");
             runtime.tell_room(adjacent->mapNumber, adjacent->roomNumber, user, -1, 0, 1, 1, 0xff);
         }
         tellLocalRoom("door");
@@ -1217,9 +1233,7 @@ std::uint32_t cmd_open(PlayerRecord *player, std::int32_t context, ItemRecords &
         }
         if (uses == 0)
         {
-            runtime.append("There is nothing more that ");
-            runtime.append(item->name);
-            runtime.append(" can do for you.\r");
+            runtime.append("There is nothing more that " + std::string(item->name) + " can do for you.\r");
             runtime.tell_user(user);
             return 1;
         }
@@ -1263,18 +1277,15 @@ std::uint32_t cmd_open(PlayerRecord *player, std::int32_t context, ItemRecords &
     const auto schedule = [&](RoomRecord &source, std::size_t sourceExit, bool legacy)
     {
         const auto configured = legacy ? source.exitMessages[sourceExit] : source.exitVisibilityAt3B0[sourceExit];
+        // The DLL compares the configured countdown as a signed dword: one or less (including negative) becomes 1.
         runtime.addExitToList(source.roomNumber, source.mapNumber, static_cast<std::uint32_t>(sourceExit),
-                              std::max<std::uint32_t>(configured, 1));
+                              static_cast<std::int32_t>(configured) <= 1 ? 1u : configured);
     };
+    // Every message is one native prf.
     const auto tellLocalRoom = [&](std::string_view object)
     {
-        runtime.append("You see ");
-        runtime.append(player->name);
-        runtime.append(" open the ");
-        runtime.append(object);
-        runtime.append(" to the ");
-        runtime.append(direction_name(exit));
-        runtime.append(".\r");
+        runtime.append("You see " + std::string(player->name) + " open the " + std::string(object) + " to the " +
+                       direction_name(exit) + ".\r");
         runtime.tell_room(player->mapNumber, player->roomNumber, user, -1, 0, 1, 1, 0xff);
     };
 
@@ -1283,17 +1294,13 @@ std::uint32_t cmd_open(PlayerRecord *player, std::int32_t context, ItemRecords &
         const auto object = type == 7 ? std::string_view("door") : std::string_view("gate");
         if (room->exitParameters[exit] == 0)
         {
-            runtime.append("The ");
-            runtime.append(object);
-            runtime.append(" was already open.\r");
+            runtime.append("The " + std::string(object) + " was already open.\r");
             runtime.tell_user(user);
             return 1;
         }
         if (room->exitParameters[exit] != 1)
         {
-            runtime.append("The ");
-            runtime.append(object);
-            runtime.append(" is locked.\r");
+            runtime.append("The " + std::string(object) + " is locked.\r");
             runtime.tell_user(user);
             return 1;
         }
@@ -1310,17 +1317,11 @@ std::uint32_t cmd_open(PlayerRecord *player, std::int32_t context, ItemRecords &
             adjacent->dirty = 1;
             adjacent->exitParameters[reverse] = 0;
             schedule(*adjacent, reverse, false);
-            runtime.append("The ");
-            runtime.append(object);
-            runtime.append(" to the ");
-            runtime.append(direction_name(reverse));
-            runtime.append(" just opened.\r");
+            runtime.append("The " + std::string(object) + " to the " + direction_name(reverse) + " just opened.\r");
             runtime.tell_room(adjacent->mapNumber, adjacent->roomNumber, user, -1, 0, 1, 1, 0xff);
         }
         tellLocalRoom(object);
-        runtime.append("The ");
-        runtime.append(object);
-        runtime.append(" is now open.\r");
+        runtime.append("The " + std::string(object) + " is now open.\r");
         runtime.tell_user(user);
         return 1;
     }
@@ -1355,9 +1356,7 @@ std::uint32_t cmd_open(PlayerRecord *player, std::int32_t context, ItemRecords &
                 schedule(*adjacent, reverse, false);
                 // Native code chooses the label from the local type (2), so
                 // this mixed-format reverse exit is announced as a gate.
-                runtime.append("The gate to the ");
-                runtime.append(direction_name(reverse));
-                runtime.append(" just opened.\r");
+                runtime.append("The gate to the " + std::string(direction_name(reverse)) + " just opened.\r");
                 runtime.tell_room(adjacent->mapNumber, adjacent->roomNumber, user, -1, 0, 1, 1, 0xff);
             }
             else if (adjacent->exitTypes[reverse] == 2)
@@ -1365,9 +1364,7 @@ std::uint32_t cmd_open(PlayerRecord *player, std::int32_t context, ItemRecords &
                 adjacent->dirty = 1;
                 adjacent->exitStates[reverse] = 0;
                 schedule(*adjacent, reverse, true);
-                runtime.append("The door to the ");
-                runtime.append(direction_name(reverse));
-                runtime.append(" just opened.\r");
+                runtime.append("The door to the " + std::string(direction_name(reverse)) + " just opened.\r");
                 runtime.tell_room(adjacent->mapNumber, adjacent->roomNumber, user, -1, 0, 1, 1, 0xff);
             }
         }
@@ -1385,6 +1382,11 @@ std::uint32_t cmd_open(PlayerRecord *player, std::int32_t context, ItemRecords &
 
 // 00455fa4. DRAG without operands stops an active drag. With a player target,
 // a downed player may be attached immediately or queued for one direction.
+bool DragCommandRuntime::userBeingDragged(int user)
+{
+    return user_being_dragged(user, *this, *this);
+}
+
 std::uint32_t cmd_drag(PlayerRecord *player, MultipleOptions &options, DragCommandRuntime &runtime)
 {
     if (!player)
@@ -1396,34 +1398,15 @@ std::uint32_t cmd_drag(PlayerRecord *player, MultipleOptions &options, DragComma
     player->flagsAt7C8 &= 0xfeffu;
 
     constexpr auto clearLine = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]";
-    const auto syntax = [&](bool directionRequired)
+    constexpr auto clearBrightRed = "\x1b[[\x1b[79D\x1b[K| \b \b \b \b]\x1b[[\x1b[1;31;40m| \b \b \b \b \b]";
+    if (runtime.argumentCount() <= 1)
     {
-        runtime.append(brightRed);
-        runtime.append(directionRequired ? "Syntax: DRAG {user name} {direction} \r"
-                                         : "Syntax: DRAG {user name} [{direction}]\r");
-        runtime.tell_user(user);
-    };
-    const auto arenaBlocked = [&]
-    {
-        const auto *room = runtime.get_room_data(player->roomNumber, player->mapNumber);
-        if (room && room->roomType == 5 && runtime.arenaDragRestrictionEnabled())
+        if (runtime.argumentCount() == 1 && (player->flagsAt6F4 & 0x0002u) != 0)
         {
-            runtime.append("You may not drag from the colliseum\r");
-            runtime.tell_user(user);
-            return true;
-        }
-        return false;
-    };
-
-    if (runtime.argumentCount() == 1)
-    {
-        if ((player->flagsAt6F4 & 0x0002u) != 0)
-        {
-            const auto *dragged = runtime.get_player(player->draggedUser);
             runtime.append(clearLine);
-            runtime.append("You are no longer dragging ");
-            runtime.append(dragged ? dragged->name : "unknown player");
-            runtime.append(".\r");
+            const auto *dragged = runtime.get_player(player->draggedUser);
+            runtime.append(std::string("You are no longer dragging ") + (dragged ? dragged->name : "unknown player") +
+                           ".\r");
             runtime.tell_user(user);
             player->flagsAt6F4 &= 0xfffdu;
         }
@@ -1444,7 +1427,9 @@ std::uint32_t cmd_drag(PlayerRecord *player, MultipleOptions &options, DragComma
     terminate_multiple_matches(1, options, runtime);
     if (targetType != 1)
     {
-        syntax(false);
+        runtime.append(brightRed);
+        runtime.append("Syntax: DRAG {user name} [{direction}]\r");
+        runtime.tell_user(user);
         return 1;
     }
 
@@ -1458,19 +1443,21 @@ std::uint32_t cmd_drag(PlayerRecord *player, MultipleOptions &options, DragComma
         return 1;
     }
 
+    // TODO: native behavior. The DLL reads the target record without a null test; the fallbacks below are
+    // outside the verified contract.
     auto *target = runtime.get_player(static_cast<int>(targetUser));
-    if (user_being_dragged(static_cast<int>(targetUser), runtime, runtime))
+    if (runtime.userBeingDragged(static_cast<int>(targetUser)))
     {
-        runtime.append(clearLine);
-        runtime.append(brightRed);
-        runtime.append(target ? target->name : runtime.argument(1));
-        runtime.append(" is already being dragged.\r");
+        runtime.append(clearBrightRed);
+        runtime.append(std::string(target ? target->name : runtime.argument(1)) + " is already being dragged.\r");
         runtime.tell_user(user);
         return 1;
     }
     if (target && target->movementBlockAt5F6 != 0 && (player->flagsAt6F4 & 0x2000u) == 0)
     {
-        syntax(true);
+        runtime.append(clearBrightRed);
+        runtime.append("Syntax: DRAG {user name} {direction} \r");
+        runtime.tell_user(user);
         return 1;
     }
 
@@ -1478,54 +1465,55 @@ std::uint32_t cmd_drag(PlayerRecord *player, MultipleOptions &options, DragComma
     {
         const char *targetName = target ? target->name : runtime.argument(1);
         runtime.append(clearLine);
-        runtime.append(targetName);
-        runtime.append(" is too healthy to be dragged.\r");
+        runtime.append(std::string(targetName) + " is too healthy to be dragged.\r");
         runtime.tell_user(user);
         if (target && target->visibilityLevelAt722 == 0)
         {
             runtime.append(clearLine);
-            runtime.append(player->name);
-            runtime.append(" tried to drag you from the room.\r");
+            runtime.append(std::string(player->name) + " tried to drag you from the room.\r");
             runtime.prfPrompt(static_cast<int>(targetUser));
             runtime.tell_user(static_cast<int>(targetUser));
         }
         runtime.append(clearLine);
-        runtime.append(player->name);
-        runtime.append(" attempted to drag ");
-        runtime.append(targetName);
-        runtime.append(" out of the room.\r");
+        runtime.append(std::string(player->name) + " attempted to drag " + targetName + " out of the room.\r");
         runtime.tell_room(player->mapNumber, player->roomNumber, user, static_cast<int>(targetUser), 0x14, 1, 1, 0xff);
         return 1;
     }
 
     std::int32_t direction = 0;
     const bool hasDirection = runtime.argumentCount() >= 3 && runtime.parseCommand(direction, runtime.argument(2)) != 0;
-    if (!hasDirection)
+    if (hasDirection && direction >= 10)
     {
-        if (arenaBlocked())
-        {
-            return 1;
-        }
-        player->flagsAt6F4 |= 0x0002u;
-        player->draggedUser = static_cast<std::int16_t>(targetUser);
-        runtime.append("You are now dragging ");
-        runtime.append(target->name);
-        runtime.append(".\r");
+        return 1;
+    }
+    // TODO: native behavior. A negative direction indexes before the exit table and a missing room is read
+    // without a test; both return here instead.
+    if (hasDirection && direction < 0)
+    {
+        return 1;
+    }
+    const auto *room = runtime.get_room_data(player->roomNumber, player->mapNumber);
+    if (!room)
+    {
+        return 1;
+    }
+    if (room->roomType == 5 && runtime.arenaDragRestrictionEnabled())
+    {
+        runtime.append("You may not drag from the colliseum\r");
         runtime.tell_user(user);
         return 1;
     }
-    if (direction < 0 || direction >= 10)
+    if (!hasDirection)
     {
-        return 1;
-    }
-    if (arenaBlocked())
-    {
+        player->flagsAt6F4 |= 0x0002u;
+        player->draggedUser = static_cast<std::int16_t>(targetUser);
+        runtime.append(std::string("You are now dragging ") + target->name + ".\r");
+        runtime.tell_user(user);
         return 1;
     }
 
-    const auto *room = runtime.get_room_data(player->roomNumber, player->mapNumber);
     const auto exit = static_cast<std::size_t>(direction);
-    if (!room || room->exitRooms[exit] == 0)
+    if (room->exitRooms[exit] == 0)
     {
         runtime.append(brightRed);
         if (exit == 8)
@@ -1538,9 +1526,7 @@ std::uint32_t cmd_drag(PlayerRecord *player, MultipleOptions &options, DragComma
         }
         else
         {
-            runtime.append("There are no exits to the ");
-            runtime.append(direction_name(exit));
-            runtime.append("!\r");
+            runtime.append(std::string("There are no exits to the ") + direction_name(exit) + "!\r");
         }
         runtime.tell_user(user);
         return 1;
@@ -1786,6 +1772,7 @@ std::uint32_t cmd_train(PlayerRecord *player, TrainCommandRuntime &runtime)
     const int user = runtime.currentUser();
     if (runtime.trainingBlocked())
     {
+        runtime.append(disarmBrightRed);
         runtime.append("You may not do any training while in tournament mode!\r");
         runtime.tell_user(user);
         return 1;
@@ -1805,6 +1792,7 @@ std::uint32_t cmd_train(PlayerRecord *player, TrainCommandRuntime &runtime)
 
     auto rejectLocation = [&]
     {
+        runtime.append(disarmBrightRed);
         runtime.append("You may not train your stats here!\r");
         runtime.tell_user(user);
         return 1U;
@@ -1819,6 +1807,7 @@ std::uint32_t cmd_train(PlayerRecord *player, TrainCommandRuntime &runtime)
     {
         if (runtime.playerHasAbility(ability, *player))
         {
+            runtime.append(disarmBrightRed);
             runtime.append("Your stats are unnaturally altered!  You may not train stats now.\r");
             runtime.tell_user(user);
             return 1;
@@ -1911,31 +1900,37 @@ bool train_level(int user, const CurrencyNames &currencyNames, LevelTrainingRunt
     {
         return false;
     }
+    // Native new_calc_exp_needed returns an alczer'd pair; this path does not
+    // galfree it before the experience refusal (a native leak not modelled).
     const auto required =
         new_calc_exp_needed(player->level, playerClass->experienceModifierAt24 + race->experienceModifierAt62);
+    constexpr auto diagnosticWhite = "\x1b[[\x1b[0;37;40m| \b \b \b \b \b]"; // 0047e11b
+    const auto diagnostic = [&](const char *text)
+    {
+        if (runtime.diagnosticsEnabled(user))
+        {
+            runtime.append(diagnosticWhite);
+            runtime.append(text);
+        }
+    };
     bool enoughExperience = false;
     if (required.billions < player->experienceBillions)
     {
         enoughExperience = true;
-        if (runtime.diagnosticsEnabled(user))
-        {
-            runtime.append("NEW EXP : Player has required. More billions\r");
-        }
+        diagnostic("NEW EXP : Player has required. More billions\r");
     }
-    else if (required.billions == player->experienceBillions && required.remainder <= player->experienceRemainder)
+    else if (required.remainder <= player->experienceRemainder && required.billions == player->experienceBillions)
     {
         enoughExperience = true;
-        if (runtime.diagnosticsEnabled(user))
-        {
-            runtime.append("NEW EXP : Player has required. More remainder\r");
-        }
+        diagnostic("NEW EXP : Player has required. More remainder\r");
     }
-    else if (runtime.diagnosticsEnabled(user))
+    else
     {
-        runtime.append("NEW EXP : Player does NOT have required\r");
+        diagnostic("NEW EXP : Player does NOT have required exp.\r");
     }
     if (!enoughExperience)
     {
+        runtime.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]"); // 0047dcbc
         runtime.append("You do not have the required experience to train yet!\r");
         runtime.tell_user(user);
         return false;
@@ -2049,15 +2044,12 @@ std::uint32_t cmd_experience(PlayerRecord *player, ExperienceCommandRuntime &run
     const int user = runtime.currentUser();
     if (runtime.diagnosticsEnabled(user))
     {
-        runtime.append("\rCMD EXP : NEXT LEVEL EXP : BILLIONS ");
-        runtime.append(std::to_string(needed.billions));
-        runtime.append(" REMAINDER ");
-        runtime.append(std::to_string(needed.remainder));
-        runtime.append("\rCMD EXP : CURRENT EXP : BILLIONS ");
-        runtime.append(std::to_string(player->experienceBillions));
-        runtime.append(" REMAINDER ");
-        runtime.append(std::to_string(player->experienceRemainder));
-        runtime.append("\r");
+        // Two prf lines; the current billions go through "%d".
+        runtime.append("\rCMD EXP : NEXT LEVEL EXP : BILLIONS " + std::to_string(needed.billions) + " REMAINDER " +
+                       std::to_string(needed.remainder) + "\r");
+        runtime.append("CMD EXP : CURRENT EXP : BILLIONS " +
+                       std::to_string(static_cast<std::int32_t>(player->experienceBillions)) + " REMAINDER " +
+                       std::to_string(player->experienceRemainder) + "\r");
         runtime.tell_user(user);
     }
 
@@ -2113,49 +2105,29 @@ std::uint32_t cmd_experience(PlayerRecord *player, ExperienceCommandRuntime &run
     constexpr auto leadingGreen = "\x1b[[\x1b[0;32m| \b \b \b \b]";
     constexpr auto green = "\x1b[[\x1b[32m| \b \b \b]";
     constexpr auto cyan = "\x1b[[\x1b[36m| \b \b \b]";
+    // Each summary line is one prf: "%sExp: %s%s %sLevel: %s%d%s Exp needed for next level: %s%s (%s) [...%%]\r".
+    const auto summary = [&](const std::string &current, const std::string &remaining, const std::string &total,
+                             const std::string &percent)
+    {
+        return std::string(leadingGreen) + "Exp: " + cyan + current + " " + green + "Level: " + cyan +
+               std::to_string(player->level) + green + " Exp needed for next level: " + cyan + remaining + " (" +
+               total + ") [" + percent + "%]\r";
+    };
     if (runtime.diagnosticsEnabled(user))
     {
         runtime.append("CMD EXP : OLD CALC USING SINGLE PLACE-HOLDER\r");
         runtime.append("\x1b[[\x1b[79D\x1b[K| \b \b \b \b]");
-        runtime.append(leadingGreen);
-        runtime.append("Exp: ");
-        runtime.append(cyan);
-        runtime.append(std::to_string(player->legacyExperience));
-        runtime.append(" ");
-        runtime.append(green);
-        runtime.append("Level: ");
-        runtime.append(cyan);
-        runtime.append(std::to_string(player->level));
-        runtime.append(green);
-        runtime.append(" Exp needed for next level: ");
-        runtime.append(cyan);
-        runtime.append(std::to_string(static_cast<std::uint32_t>(oldRemaining)));
-        runtime.append(" (0) [");
-        runtime.append(std::to_string(oldPercent));
-        runtime.append("%]\r");
+        runtime.append(summary(std::to_string(player->legacyExperience),
+                               std::to_string(static_cast<std::uint32_t>(oldRemaining)), "0",
+                               std::to_string(static_cast<std::int32_t>(oldPercent))));
         runtime.tell_user(user);
         runtime.append("\x1b[[\x1b[0;37;40m| \b \b \b \b \b]");
         runtime.append("CMD EXP : NEW CALC USING TWO PLACE-HOLDERS\r");
     }
 
-    runtime.append(leadingGreen);
-    runtime.append("Exp: ");
-    runtime.append(cyan);
-    runtime.append(formatSplitExperience(player->experienceBillions, player->experienceRemainder));
-    runtime.append(" ");
-    runtime.append(green);
-    runtime.append("Level: ");
-    runtime.append(cyan);
-    runtime.append(std::to_string(player->level));
-    runtime.append(green);
-    runtime.append(" Exp needed for next level: ");
-    runtime.append(cyan);
-    runtime.append(formatSplitExperience(static_cast<std::uint32_t>(remainingBillions), remainingRemainder));
-    runtime.append(" (");
-    runtime.append(formatSplitExperience(needed.billions, needed.remainder));
-    runtime.append(") [");
-    runtime.append(std::to_string(newPercent));
-    runtime.append("%]\r");
+    runtime.append(summary(formatSplitExperience(player->experienceBillions, player->experienceRemainder),
+                           formatSplitExperience(static_cast<std::uint32_t>(remainingBillions), remainingRemainder),
+                           formatSplitExperience(needed.billions, needed.remainder), std::to_string(newPercent)));
     runtime.tell_user(user);
     runtime.freeExperiencePair(allocatedNeeded);
     runtime.freeExperiencePair(unusedDifference);
@@ -2314,13 +2286,20 @@ std::uint32_t cmd_disarm(PlayerRecord *player, MessageCache &messages, ExitUpdat
         return 1;
     }
 
-    if (type == 9 && roll - 10 < skill)
+    if (type == 9)
+    {
+        // A type-9 trap that resists by less than ten only reports the failure; a wider miss springs the trap
+        // below without any failure text.
+        if (roll - 10 < skill)
+        {
+            sendDisarmFailure(direction_name(direction), runtime);
+            return 1;
+        }
+    }
+    else
     {
         sendDisarmFailure(direction_name(direction), runtime);
-        return 1;
     }
-
-    sendDisarmFailure(direction_name(direction), runtime);
     if (auto *message = messages.get_message_data(room->exitMessages[direction]))
     {
         appendDisarmMessage(*message, *player, *room, direction, runtime);
