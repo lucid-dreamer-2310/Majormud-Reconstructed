@@ -98,5 +98,13 @@ python3 server/build/package_release.py linux-server --tag v0.1.0 \
   --bin-dir build/linux --runtime-dir build/linux --output-dir build/dist
 ```
 
+The Windows content editor (Nightmare Redux on the SQLite tables) is staged and
+packaged separately; see [editor/README.md](editor/README.md):
+
+```powershell
+.\editor\build.ps1 -OutputDirectory build\editor
+python server/build/package_release.py windows-editor --tag v0.1.0 --bin-dir build/editor --output-dir build/dist
+```
+
 `package_release.py verify build/dist/*.zip` verifies manifests and content
 hashes after packaging.

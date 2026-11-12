@@ -37,6 +37,7 @@ and macOS build instructions, packaging, and release workflow details.
 - `server/dats/v1.11p/` — converted runtime game tables.
 - `server/build/` — platform build and release packaging scripts.
 - `server/tools/` — verified DAT-to-SQLite conversion tooling.
+- `editor/` — Windows content editor package (Nightmare Redux on the SQLite tables; see [editor/README.md](editor/README.md)).
 - `status/` — published reconstruction-method inventory and coverage snapshot.
 
 ## Reconstruction status

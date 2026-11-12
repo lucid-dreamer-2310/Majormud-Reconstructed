@@ -22,7 +22,13 @@ KINDS = {
     "windows-server": ("majormud-server-windows-x64", ".zip"),
     "linux-server": ("majormud-server-linux-x64", ".zip"),
     "macos-server": ("majormud-server-macos-arm64", ".zip"),
+    "windows-editor": ("majormud-content-editor-windows-x86", ".zip"),
 }
+EDITOR_FILES = (
+    "nightmare_redux.exe", "NMRTaskBar.ocx", "exlimiter.ocx", "PAln32.dll", "lltmmudxp.dll",
+    "ability.mdb", "license.txt", "readme.rtf", "NMR-CHANGELOG.md", "wbtrv32.dll",
+    "wbtrv32-LICENSE.txt", "Setup-ContentEditor.ps1",
+)
 
 
 def digest(stream: object) -> tuple[str, int]:
@@ -40,7 +46,11 @@ def source_commit() -> str:
 
 def inputs(kind: str, binary_directory: Path, runtime_directory: Path | None) -> dict[str, Path]:
     files: dict[str, Path] = {}
-    binary_names = (
+    if kind == "windows-editor":
+        for name in EDITOR_FILES:
+            files[name] = binary_directory / name
+        files["CONTENT-EDITOR.md"] = ROOT / "editor/README.md"
+    binary_names = () if kind == "windows-editor" else (
         ("wgserver.exe", "wccmmud.dll")
         if kind == "windows-server"
         else ("wgserver", "wccmmud.dylib")
@@ -68,6 +78,19 @@ def inputs(kind: str, binary_directory: Path, runtime_directory: Path | None) ->
 
 
 def instructions(kind: str) -> bytes:
+    if kind == "windows-editor":
+        lines = [
+            "MajorMUD content editor (Nightmare Redux v1.8.4 on the converted SQLite tables)",
+            "",
+            "1. Extract this archive to a permanent folder.",
+            "2. Unblock and run Setup-ContentEditor.ps1 (asks for administrator rights once).",
+            "3. Run nightmare_redux.exe.",
+            "",
+            "Nightmare Redux is the work of syntax53 and its contributors:",
+            "https://github.com/syntax53/Nightmare-Redux",
+            "What was changed for this package, and credits: CONTENT-EDITOR.md.",
+        ]
+        return ("\n".join(lines) + "\n").encode("utf-8")
     if kind == "windows-server":
         command = ".\\wgserver.exe --dll .\\wccmmud.dll --dat-dir .\\dats\\v1.11p --bind 127.0.0.1 --port 2323"
     elif kind == "linux-server":
