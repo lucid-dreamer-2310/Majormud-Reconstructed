@@ -46,18 +46,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: |
-            8.0.x
-            9.0.x
-      - name: Build self-contained Windows content editor
-        shell: pwsh
-        run: >-
-          dotnet publish server/tools/content_editor/MajorMUD.ContentEditor.csproj
-          --configuration Release --runtime win-x64 --self-contained true
-          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:DebugType=None -p:DebugSymbols=false --output build-release/content-editor
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -79,7 +67,7 @@ jobs:
           done
           ./build-release/windows/wgserver.exe --help
           python server/build/package_release.py windows-server --tag "$TAG" \
-            --bin-dir build-release/windows --content-editor-dir build-release/content-editor \
+            --bin-dir build-release/windows \
             --output-dir dist
       - uses: actions/upload-artifact@v4
         with:

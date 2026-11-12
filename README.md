@@ -16,8 +16,7 @@ converted game tables:
 
 Prebuilt Windows and Linux archives are prepared by the manual release
 workflow. They contain the host, module, converted runtime tables and required
-runtime libraries, so players do not need a compiler or SDK. The Windows archive
-also contains the offline content editor. Extract an
+runtime libraries, so players do not need a compiler or SDK. Extract an
 archive and run the command in its `README.txt`.
 
 The original Worldgroup server, original DLL, original DAT files, reverse
@@ -38,15 +37,13 @@ and macOS build instructions, packaging, and release workflow details.
 - `server/dats/v1.11p/` — converted runtime game tables.
 - `server/build/` — platform build and release packaging scripts.
 - `server/tools/` — verified DAT-to-SQLite conversion tooling.
-- `server/tools/content_editor/` — Windows WPF editor for runtime items and known monsters.
 - `status/` — published reconstruction-method inventory and coverage snapshot.
 
 ## Reconstruction status
 
 This is a playable, in-progress compatibility runtime—not the original
 Worldgroup server or original MajorMUD DLL. It currently provides an x64 WGS
-host, reconstructed game module, converted V1.11p runtime tables and a Windows
-content editor.
+host, reconstructed game module, and converted V1.11p runtime tables.
 
 As of 2026-11-11, the private reconstruction ledger records **all 803 DLL
 methods verified (100%)**.
