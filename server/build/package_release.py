@@ -38,8 +38,7 @@ def source_commit() -> str:
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
 
-def inputs(kind: str, binary_directory: Path, runtime_directory: Path | None,
-           content_editor_directory: Path | None, wayfarer_directory: Path | None) -> dict[str, Path]:
+def inputs(kind: str, binary_directory: Path, runtime_directory: Path | None) -> dict[str, Path]:
     files: dict[str, Path] = {}
     binary_names = (
         ("wgserver.exe", "wccmmud.dll")
@@ -54,12 +53,6 @@ def inputs(kind: str, binary_directory: Path, runtime_directory: Path | None,
         dependency_directory = runtime_directory or binary_directory
         for name in WINDOWS_RUNTIME:
             files[name] = dependency_directory / name
-        if content_editor_directory is not None:
-            files["Content Editor/MajorMUD Content Editor.exe"] = (
-                content_editor_directory / "MajorMUD Content Editor.exe"
-            )
-        if wayfarer_directory is not None:
-            files["Wayfarer/Wayfarer.exe"] = wayfarer_directory / "Wayfarer.exe"
     elif kind == "linux-server":
         if runtime_directory is None:
             raise ValueError("Linux packaging requires --runtime-dir containing libsqlite3.so.0")
@@ -74,7 +67,7 @@ def inputs(kind: str, binary_directory: Path, runtime_directory: Path | None,
     return files
 
 
-def instructions(kind: str, includes_content_editor: bool, includes_wayfarer: bool) -> bytes:
+def instructions(kind: str) -> bytes:
     if kind == "windows-server":
         command = ".\\wgserver.exe --dll .\\wccmmud.dll --dat-dir .\\dats\\v1.11p --bind 127.0.0.1 --port 2323"
     elif kind == "linux-server":
@@ -94,22 +87,12 @@ def instructions(kind: str, includes_content_editor: bool, includes_wayfarer: bo
     ]
     if kind == "linux-server":
         lines.insert(4, "The archive bundles SQLite; use a recent x86-64 Linux system with glibc.")
-    if includes_content_editor:
-        lines.extend(["", "The Windows Content Editor is in Content Editor/MajorMUD Content Editor.exe.",
-                      "Stop wgserver before using it; it creates a database backup before each save."])
-    if includes_wayfarer:
-        lines.extend(["", "Wayfarer is in Wayfarer/Wayfarer.exe.",
-                      "Start the server first; Wayfarer's default profile connects to 127.0.0.1:2323."])
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def archive_entries(kind: str, binary_directory: Path, runtime_directory: Path | None,
-                    content_editor_directory: Path | None,
-                    wayfarer_directory: Path | None) -> dict[str, bytes | Path]:
-    entries: dict[str, bytes | Path] = dict(inputs(kind, binary_directory, runtime_directory,
-                                                    content_editor_directory, wayfarer_directory))
-    entries["README.txt"] = instructions(kind, content_editor_directory is not None,
-                                         wayfarer_directory is not None)
+def archive_entries(kind: str, binary_directory: Path, runtime_directory: Path | None) -> dict[str, bytes | Path]:
+    entries: dict[str, bytes | Path] = dict(inputs(kind, binary_directory, runtime_directory))
+    entries["README.txt"] = instructions(kind)
     missing = [str(value) for value in entries.values() if isinstance(value, Path) and not value.is_file()]
     if missing:
         raise FileNotFoundError("Missing release inputs: " + ", ".join(missing))
@@ -152,14 +135,12 @@ def write_tar(path: Path, folder: str, entries: dict[str, bytes | Path]) -> None
 
 
 def package(kind: str, tag: str, binary_directory: Path, output_directory: Path,
-            runtime_directory: Path | None, content_editor_directory: Path | None,
-            wayfarer_directory: Path | None) -> Path:
+            runtime_directory: Path | None) -> Path:
     if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", tag):
         raise ValueError("Release tag must look like v1.2.3 or v1.2.3-rc1")
     stem, extension = KINDS[kind]
     folder = f"{stem}-{tag}"
-    entries = archive_entries(kind, binary_directory, runtime_directory, content_editor_directory,
-                              wayfarer_directory)
+    entries = archive_entries(kind, binary_directory, runtime_directory)
     file_manifest = {}
     for name, value in sorted(entries.items()):
         checksum, size = entry_digest(value)
@@ -227,8 +208,6 @@ def main() -> None:
     parser.add_argument("--tag")
     parser.add_argument("--bin-dir", type=Path)
     parser.add_argument("--runtime-dir", type=Path)
-    parser.add_argument("--content-editor-dir", type=Path)
-    parser.add_argument("--wayfarer-dir", type=Path)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "build/release-assets")
     parser.add_argument("archives", type=Path, nargs="*")
     args = parser.parse_args()
@@ -244,10 +223,7 @@ def main() -> None:
         return
     if not args.tag or not args.bin_dir:
         parser.error("packaging requires --tag and --bin-dir")
-    if (args.content_editor_dir is not None or args.wayfarer_dir is not None) and args.kind != "windows-server":
-        parser.error("--content-editor-dir and --wayfarer-dir are supported only by windows-server packaging")
-    output = package(args.kind, args.tag, args.bin_dir, args.output_dir, args.runtime_dir,
-                     args.content_editor_dir, args.wayfarer_dir)
+    output = package(args.kind, args.tag, args.bin_dir, args.output_dir, args.runtime_dir)
     print(f"Created {output} SHA-256={entry_digest(output)[0]}")
 
 
