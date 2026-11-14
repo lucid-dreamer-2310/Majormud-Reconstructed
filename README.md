@@ -16,8 +16,8 @@ converted game tables:
 ```
 
 `gameplay.ini` holds the game settings ([reference](server/config/gameplay-settings.md)). `server.json` holds
-the board's name and its account rules: callers log in with their User-ID or type `NEW` to sign up with a
-User-ID, password and gender, as on Worldgroup ([reference](server/config/server-settings.md)). The `branding`
+the board's name and its account rules. Callers log on as on Worldgroup 3.3: their User-ID and password, or `new`
+to sign up with Worldgroup's gender, User-ID and password questions ([reference](server/config/server-settings.md)). The `branding`
 folder holds the board's splash screen, shown after login, and a small menu tree (MajorMUD and Exit) that callers
 see before the game; edit them to brand your board ([how](server/config/branding/README.md)). The release's
 `gameplay.ini` turns on `show_main_menu`, so after login players see the original MajorMUD entry screen

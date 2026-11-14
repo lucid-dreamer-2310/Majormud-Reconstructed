@@ -28,11 +28,27 @@ struct Account
 // The lookup key for a User-ID: ASCII lowercase, as the game module keys its accounts.
 std::string accountKey(const std::string &userId);
 
-// Empty when the User-ID meets the configured rules, otherwise the reason it does not. "NEW" is reserved.
-std::string checkUsername(const ServerConfig &config, const std::string &userId);
+// Why Worldgroup refuses a new User-ID (SIGNUP.C valuid), apart from it being taken.
+enum class UserIdProblem
+{
+    none,
+    // A character that is not allowed, two spaces in a row, or a leading space or punctuation mark.
+    invalid,
+    // NEW, THE, OFF or ALL.
+    reserved,
+    tooShort,
+    tooLong,
+};
 
-// A one-line description of the User-ID rules for the signup prompt.
-std::string describeUsernameRules(const ServerConfig &config);
+// Checks a new User-ID against the configured rules. On success, strips trailing blanks and, when it is all lower
+// or all upper case, capitalizes each word as Worldgroup does.
+UserIdProblem checkUserId(const ServerConfig &config, std::string &userId);
+
+// A password equal to the User-ID or "PASSWORD", ignoring case (SIGNUP.C valupsw).
+bool easyPassword(const std::string &userId, const std::string &password);
+
+// Passwords are compared without regard to case, as on Worldgroup: this is the text that is hashed.
+std::string passwordForHash(const std::string &password);
 
 class AccountStore
 {

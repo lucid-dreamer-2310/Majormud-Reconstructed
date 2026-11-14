@@ -466,23 +466,20 @@ void readFlag(const JsonObject &object, const char *name, const std::string &whe
 void readUsernameRules(const JsonObject &username, ServerConfig &config)
 {
     const std::string where = "server.username";
-    rejectUnknown(username, {"min_length", "max_length", "letters", "digits", "extra", "first_must_be_letter"}, where);
-    readCount(username, "min_length", where, 1, kMaximumUsernameLength, config.usernameMinimum);
-    readCount(username, "max_length", where, 1, kMaximumUsernameLength, config.usernameMaximum);
-    readFlag(username, "letters", where, config.usernameLetters);
+    rejectUnknown(username,
+                  {"min_length", "max_length", "digits", "punctuation", "letters", "extra", "first_must_be_letter"},
+                  where);
+    readCount(username, "min_length", where, 3, kMaximumUsernameLength, config.usernameMinimum);
+    readCount(username, "max_length", where, 3, kMaximumUsernameLength, config.usernameMaximum);
     readFlag(username, "digits", where, config.usernameDigits);
-    readFlag(username, "first_must_be_letter", where, config.usernameFirstLetter);
-    if (const auto *extra = optionalString(username, "extra", where))
+    readFlag(username, "punctuation", where, config.usernamePunctuation);
+    // v0.4.0 settings: Worldgroup has no equivalent, so they are accepted and ignored.
+    for (const char *old : {"letters", "extra", "first_must_be_letter"})
     {
-        for (const char c : *extra)
+        if (username.find(old) != username.end())
         {
-            const auto byte = static_cast<unsigned char>(c);
-            if (byte < 32 || byte > 126)
-            {
-                throw std::runtime_error(where + ": \"extra\" may hold printable ASCII only");
-            }
+            config.ignored.push_back(where + "." + old);
         }
-        config.usernameExtra = *extra;
     }
 }
 
@@ -527,7 +524,7 @@ ServerConfig buildServerConfig(const JsonValue &document)
     {
         throw std::runtime_error("the server configuration must be an object");
     }
-    rejectUnknown(*root, {"name", "username", "password", "max_login_attempts", "genders"}, "server");
+    rejectUnknown(*root, {"name", "username", "password", "max_login_attempts", "ask_gender", "genders"}, "server");
     ServerConfig config;
     const auto *name = optionalString(*root, "name", "server");
     if (!name || trim(*name).empty())
@@ -543,19 +540,12 @@ ServerConfig buildServerConfig(const JsonValue &document)
     {
         throw std::runtime_error("server.username: \"min_length\" is greater than \"max_length\"");
     }
-    if (!config.usernameLetters && !config.usernameDigits && config.usernameExtra.empty())
-    {
-        throw std::runtime_error("server.username: no characters are allowed");
-    }
-    if (config.usernameFirstLetter && !config.usernameLetters)
-    {
-        throw std::runtime_error("server.username: \"first_must_be_letter\" needs \"letters\"");
-    }
     if (const auto *password = optionalObject(*root, "password", "server"))
     {
-        rejectUnknown(*password, {"min_length", "max_length"}, "server.password");
+        rejectUnknown(*password, {"min_length", "max_length", "allow_easy"}, "server.password");
         readCount(*password, "min_length", "server.password", 1, 64, config.passwordMinimum);
         readCount(*password, "max_length", "server.password", 1, 64, config.passwordMaximum);
+        readFlag(*password, "allow_easy", "server.password", config.passwordAllowEasy);
     }
     if (config.passwordMinimum > config.passwordMaximum)
     {
@@ -564,6 +554,7 @@ ServerConfig buildServerConfig(const JsonValue &document)
     auto attempts = static_cast<std::size_t>(config.maximumLoginAttempts);
     readCount(*root, "max_login_attempts", "server", 1, 20, attempts);
     config.maximumLoginAttempts = static_cast<int>(attempts);
+    readFlag(*root, "ask_gender", "server", config.askGender);
     const auto genders = root->find("genders");
     if (genders == root->end())
     {

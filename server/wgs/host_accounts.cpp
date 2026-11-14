@@ -273,73 +273,111 @@ std::string accountKey(const std::string &userId)
     return key;
 }
 
-std::string checkUsername(const ServerConfig &config, const std::string &userId)
+namespace
 {
-    if (userId.size() < config.usernameMinimum || userId.size() > config.usernameMaximum)
+// SIGNUP.C issupc(): a character Worldgroup accepts in a new User-ID.
+bool signupCharacter(const ServerConfig &config, char c)
+{
+    const auto byte = static_cast<unsigned char>(c);
+    switch (c)
     {
-        return "A User-ID must be " + std::to_string(config.usernameMinimum) + " to " +
-               std::to_string(config.usernameMaximum) + " characters long.";
+    case '.':
+    case ' ':
+    case ',':
+    case '-':
+    case '\'':
+        return config.usernamePunctuation;
+    default:
+        return byte < 128 && (std::isalpha(byte) || c == '_' || (config.usernameDigits && std::isdigit(byte)));
     }
-    if (accountKey(userId) == "new")
-    {
-        return "That User-ID is reserved.";
-    }
-    if (userId.front() == ' ' || userId.back() == ' ' || userId.find("  ") != std::string::npos)
-    {
-        return "A User-ID cannot start or end with a space or hold two spaces in a row.";
-    }
-    for (const char c : userId)
-    {
-        const auto byte = static_cast<unsigned char>(c);
-        const bool allowed = (config.usernameLetters && byte < 128 && std::isalpha(byte)) ||
-                             (config.usernameDigits && byte < 128 && std::isdigit(byte)) ||
-                             (byte >= 32 && byte < 127 && config.usernameExtra.find(c) != std::string::npos);
-        if (!allowed)
-        {
-            return std::string("The character '") + (byte >= 32 && byte < 127 ? std::string(1, c) : "?") +
-                   "' is not allowed in a User-ID.";
-        }
-    }
-    if (config.usernameFirstLetter && !std::isalpha(static_cast<unsigned char>(userId.front())))
-    {
-        return "A User-ID must start with a letter.";
-    }
-    return {};
 }
 
-std::string describeUsernameRules(const ServerConfig &config)
+// SIGNUP.C isuplo(): all lower case or ALL UPPER CASE, which Worldgroup recapitalizes.
+bool singleCase(const std::string &text)
 {
-    std::vector<std::string> kinds;
-    if (config.usernameLetters)
+    bool lower = true;
+    bool upper = true;
+    for (const char c : text)
     {
-        kinds.push_back("letters");
+        const auto byte = static_cast<unsigned char>(c);
+        lower = lower && !std::isupper(byte);
+        upper = upper && !std::islower(byte);
     }
-    if (config.usernameDigits)
+    return lower || upper;
+}
+} // namespace
+
+UserIdProblem checkUserId(const ServerConfig &config, std::string &userId)
+{
+    // SIGNUP.C valuid(), in its order. Trailing blanks are stripped first, as makhdl() does.
+    while (!userId.empty() && userId.back() == ' ')
     {
-        kinds.push_back("digits");
+        userId.pop_back();
     }
-    std::string extra;
-    for (const char c : config.usernameExtra)
+    bool space = false;
+    std::size_t index = 0;
+    for (; index < userId.size() && signupCharacter(config, userId[index]); ++index)
     {
-        extra += c == ' ' ? std::string("space") : std::string(1, c);
-        extra += ' ';
+        if (userId[index] == ' ')
+        {
+            if (space)
+            {
+                break;
+            }
+            space = true;
+        }
+        else
+        {
+            space = false;
+        }
     }
-    if (!extra.empty())
+    if (userId.empty() || index != userId.size() || std::isspace(static_cast<unsigned char>(userId[0])) ||
+        std::ispunct(static_cast<unsigned char>(userId[0])))
     {
-        extra.pop_back();
-        kinds.push_back(extra);
+        return UserIdProblem::invalid;
     }
-    std::string text =
-        std::to_string(config.usernameMinimum) + "-" + std::to_string(config.usernameMaximum) + " characters: ";
-    for (std::size_t i = 0; i < kinds.size(); ++i)
+    const auto key = accountKey(userId);
+    if (key == "new" || key == "the" || key == "off" || key == "all")
     {
-        text += (i == 0 ? "" : (i + 1 == kinds.size() ? " and " : ", ")) + kinds[i];
+        return UserIdProblem::reserved;
     }
-    if (config.usernameFirstLetter)
+    if (userId.size() < config.usernameMinimum)
     {
-        text += ", starting with a letter";
+        return UserIdProblem::tooShort;
     }
-    return text;
+    if (userId.size() > config.usernameMaximum)
+    {
+        return UserIdProblem::tooLong;
+    }
+    // SIGNUP.C zonkhl(): a User-ID in one case is capitalized word by word.
+    if (singleCase(userId))
+    {
+        bool wordStart = true;
+        for (char &c : userId)
+        {
+            const auto byte = static_cast<unsigned char>(c);
+            c = static_cast<char>(wordStart ? std::toupper(byte) : std::tolower(byte));
+            wordStart = c == ' ';
+        }
+    }
+    return UserIdProblem::none;
+}
+
+bool easyPassword(const std::string &userId, const std::string &password)
+{
+    // SIGNUP.C valupsw().
+    return accountKey(password) == accountKey(userId) || accountKey(password) == "password";
+}
+
+std::string passwordForHash(const std::string &password)
+{
+    // Worldgroup compares passwords without regard to case (sameas), so they are hashed in upper case.
+    std::string upper = password;
+    for (char &c : upper)
+    {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return upper;
 }
 
 AccountStore::AccountStore(std::filesystem::path path) : path_(std::move(path))
@@ -405,6 +443,11 @@ bool AccountStore::verify(const std::string &userId, const std::string &password
         passwordHash(password, "0000000000000000", kIterations);
         return false;
     }
+    if (sameText(passwordHash(passwordForHash(password), account->salt, account->iterations), account->hash))
+    {
+        return true;
+    }
+    // Accounts made by v0.4.0 hashed the password as typed.
     return sameText(passwordHash(password, account->salt, account->iterations), account->hash);
 }
 
@@ -419,7 +462,7 @@ bool AccountStore::create(const std::string &userId, const std::string &password
     account.gender = gender;
     account.salt = randomSalt();
     account.iterations = kIterations;
-    account.hash = passwordHash(password, account.salt, account.iterations);
+    account.hash = passwordHash(passwordForHash(password), account.salt, account.iterations);
     account.created = utcNow();
     accounts_.push_back(std::move(account));
     try
