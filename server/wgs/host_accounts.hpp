@@ -57,7 +57,7 @@ class AccountStore
         void save() const;
 };
 
-// Exposed for the self-check: PBKDF2-HMAC-SHA256 over the password and salt, as lowercase hex.
+// PBKDF2-HMAC-SHA256 (RFC 8018, one 32-byte block) over the password and salt, as lowercase hex.
 std::string passwordHash(const std::string &password, const std::string &salt, std::uint32_t iterations);
 std::string sha256Hex(const std::string &bytes);
 } // namespace wccmmud::host

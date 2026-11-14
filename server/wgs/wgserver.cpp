@@ -38,6 +38,7 @@ int closesocket(SOCKET socket)
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -525,6 +526,20 @@ void submitCurrentLine(Api &api, Client &client)
 {
     if (client.sessionId == 0)
     {
+        // Host lines run after the whole receive is read. A password typed ahead in the same receive as its User-ID
+        // must not be echoed meanwhile, so hide input as soon as the User-ID line ends.
+        if ((client.loginStep == Client::LoginStep::userId || client.loginStep == Client::LoginStep::newUserId) &&
+            client.menuLines.empty() && client.line.find_first_not_of(" \t") != std::string::npos)
+        {
+            const auto first = client.line.find_first_not_of(" \t");
+            const auto last = client.line.find_last_not_of(" \t");
+            std::string typed = client.line.substr(first, last - first + 1);
+            for (char &c : typed)
+            {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            client.hideInput = client.loginStep == Client::LoginStep::newUserId || typed != "new";
+        }
         client.menuLines.push_back(client.line);
     }
     else
