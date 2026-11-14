@@ -11,13 +11,15 @@ After a source build, start the host with the reconstructed module and bundled
 converted game tables:
 
 ```powershell
-.\wgserver.exe --dll .\wccmmud.dll --dat-dir .\dats\v1.11p --settings .\gameplay.ini `
+.\wgserver.exe --dll .\wccmmud.dll --dat-dir .\dats\v1.11p --settings .\gameplay.ini --server .\server.json `
   --splash .\branding\splash.ans --menu .\branding\menu.json --bind 127.0.0.1 --port 2323
 ```
 
-`gameplay.ini` holds the game settings ([reference](server/config/gameplay-settings.md)). The `branding`
-folder holds the board's splash screen and a small menu tree (MajorMUD and Exit) that callers see before
-the game; edit them to brand your board ([how](server/config/branding/README.md)). The release's
+`gameplay.ini` holds the game settings ([reference](server/config/gameplay-settings.md)). `server.json` holds
+the board's name and its account rules: callers log in with their User-ID or type `NEW` to sign up with a
+User-ID, password and gender, as on Worldgroup ([reference](server/config/server-settings.md)). The `branding`
+folder holds the board's splash screen, shown after login, and a small menu tree (MajorMUD and Exit) that callers
+see before the game; edit them to brand your board ([how](server/config/branding/README.md)). The release's
 `gameplay.ini` turns on `show_main_menu`, so after login players see the original MajorMUD entry screen
 with its version line and `[MAJORMUD]:` prompt. In a source checkout these files are under `server/config`.
 

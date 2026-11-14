@@ -61,6 +61,15 @@ extern "C"
     WCCMMUD_API int WCCMMUD_CALL wccmmud_set_mail_service(const WccmmudMailService *service);
     typedef int(WCCMMUD_CALL *wccmmud_set_mail_service_fn)(const WccmmudMailService *);
 
+    // Optional additive entry point: connects a session whose account the host has already authenticated, as
+    // Worldgroup does before it hands a caller to a module. The module skips its own account and password prompts
+    // and goes straight to the player's character (or character creation). account_sex is the sex Worldgroup records
+    // at account signup ('M' or 'F'), or 0 to ask during character creation. Leaving character creation closes the
+    // session instead of asking for another account.
+    WCCMMUD_API int WCCMMUD_CALL wccmmud_connect_account(uint32_t session_id, const char *account_utf8,
+                                                         uint8_t account_sex);
+    typedef int(WCCMMUD_CALL *wccmmud_connect_account_fn)(uint32_t, const char *, uint8_t);
+
     typedef struct WccmmudConfig
     {
             uint32_t structure_size;

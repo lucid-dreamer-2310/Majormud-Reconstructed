@@ -35,7 +35,7 @@ class JsonReader
             skipSpace();
             if (at_ != text_.size())
             {
-                fail("unexpected text after the menu object");
+                fail("unexpected text after the top-level object");
             }
             return result;
         }
@@ -414,6 +414,182 @@ std::unique_ptr<MenuNode> buildMenu(const JsonValue &value, const std::filesyste
     }
     return menu;
 }
+
+const JsonObject *optionalObject(const JsonObject &object, const char *name, const std::string &where)
+{
+    const auto found = object.find(name);
+    if (found == object.end())
+    {
+        return nullptr;
+    }
+    const auto *child = std::get_if<JsonObject>(&found->second.value);
+    if (!child)
+    {
+        throw std::runtime_error(where + ": \"" + name + "\" must be an object");
+    }
+    return child;
+}
+
+void readCount(const JsonObject &object, const char *name, const std::string &where, std::size_t minimum,
+               std::size_t maximum, std::size_t &target)
+{
+    const auto found = object.find(name);
+    if (found == object.end())
+    {
+        return;
+    }
+    const auto *number = std::get_if<double>(&found->second.value);
+    if (!number || *number != static_cast<double>(static_cast<long long>(*number)) ||
+        *number < static_cast<double>(minimum) || *number > static_cast<double>(maximum))
+    {
+        throw std::runtime_error(where + ": \"" + name + "\" must be a whole number from " + std::to_string(minimum) +
+                                 " to " + std::to_string(maximum));
+    }
+    target = static_cast<std::size_t>(*number);
+}
+
+void readFlag(const JsonObject &object, const char *name, const std::string &where, bool &target)
+{
+    const auto found = object.find(name);
+    if (found == object.end())
+    {
+        return;
+    }
+    const auto *flag = std::get_if<bool>(&found->second.value);
+    if (!flag)
+    {
+        throw std::runtime_error(where + ": \"" + name + "\" must be true or false");
+    }
+    target = *flag;
+}
+
+void readUsernameRules(const JsonObject &username, ServerConfig &config)
+{
+    const std::string where = "server.username";
+    rejectUnknown(username, {"min_length", "max_length", "letters", "digits", "extra", "first_must_be_letter"}, where);
+    readCount(username, "min_length", where, 1, kMaximumUsernameLength, config.usernameMinimum);
+    readCount(username, "max_length", where, 1, kMaximumUsernameLength, config.usernameMaximum);
+    readFlag(username, "letters", where, config.usernameLetters);
+    readFlag(username, "digits", where, config.usernameDigits);
+    readFlag(username, "first_must_be_letter", where, config.usernameFirstLetter);
+    if (const auto *extra = optionalString(username, "extra", where))
+    {
+        for (const char c : *extra)
+        {
+            const auto byte = static_cast<unsigned char>(c);
+            if (byte < 32 || byte > 126)
+            {
+                throw std::runtime_error(where + ": \"extra\" may hold printable ASCII only");
+            }
+        }
+        config.usernameExtra = *extra;
+    }
+}
+
+GenderOption readGender(const JsonValue &value, const std::string &where)
+{
+    const auto *object = std::get_if<JsonObject>(&value.value);
+    if (!object)
+    {
+        throw std::runtime_error(where + ": a gender must be an object");
+    }
+    rejectUnknown(*object, {"key", "label", "game_sex"}, where);
+    GenderOption option;
+    const auto *key = optionalString(*object, "key", where);
+    const auto *label = optionalString(*object, "label", where);
+    if (!key || trim(*key).empty() || !label || trim(*label).empty())
+    {
+        throw std::runtime_error(where + ": \"key\" and \"label\" are required");
+    }
+    option.key = trim(*key);
+    option.label = trim(*label);
+    const auto *sex = optionalString(*object, "game_sex", where);
+    const std::string sexName = sex ? lowerAscii(*sex) : "ask";
+    if (sexName == "m")
+    {
+        option.gameSex = 'M';
+    }
+    else if (sexName == "f")
+    {
+        option.gameSex = 'F';
+    }
+    else if (sexName != "ask")
+    {
+        throw std::runtime_error(where + ": \"game_sex\" must be M, F or ask");
+    }
+    return option;
+}
+
+ServerConfig buildServerConfig(const JsonValue &document)
+{
+    const auto *root = std::get_if<JsonObject>(&document.value);
+    if (!root)
+    {
+        throw std::runtime_error("the server configuration must be an object");
+    }
+    rejectUnknown(*root, {"name", "username", "password", "max_login_attempts", "genders"}, "server");
+    ServerConfig config;
+    const auto *name = optionalString(*root, "name", "server");
+    if (!name || trim(*name).empty())
+    {
+        throw std::runtime_error("server: \"name\" is required");
+    }
+    config.name = trim(*name);
+    if (const auto *username = optionalObject(*root, "username", "server"))
+    {
+        readUsernameRules(*username, config);
+    }
+    if (config.usernameMinimum > config.usernameMaximum)
+    {
+        throw std::runtime_error("server.username: \"min_length\" is greater than \"max_length\"");
+    }
+    if (!config.usernameLetters && !config.usernameDigits && config.usernameExtra.empty())
+    {
+        throw std::runtime_error("server.username: no characters are allowed");
+    }
+    if (config.usernameFirstLetter && !config.usernameLetters)
+    {
+        throw std::runtime_error("server.username: \"first_must_be_letter\" needs \"letters\"");
+    }
+    if (const auto *password = optionalObject(*root, "password", "server"))
+    {
+        rejectUnknown(*password, {"min_length", "max_length"}, "server.password");
+        readCount(*password, "min_length", "server.password", 1, 64, config.passwordMinimum);
+        readCount(*password, "max_length", "server.password", 1, 64, config.passwordMaximum);
+    }
+    if (config.passwordMinimum > config.passwordMaximum)
+    {
+        throw std::runtime_error("server.password: \"min_length\" is greater than \"max_length\"");
+    }
+    auto attempts = static_cast<std::size_t>(config.maximumLoginAttempts);
+    readCount(*root, "max_login_attempts", "server", 1, 20, attempts);
+    config.maximumLoginAttempts = static_cast<int>(attempts);
+    const auto genders = root->find("genders");
+    if (genders == root->end())
+    {
+        config.genders = {{"M", "Male", 'M'}, {"F", "Female", 'F'}, {"O", "Other", 0}};
+        return config;
+    }
+    const auto *array = std::get_if<JsonArray>(&genders->second.value);
+    if (!array || array->empty())
+    {
+        throw std::runtime_error("server: \"genders\" must be a non-empty array");
+    }
+    for (std::size_t index = 0; index < array->size(); ++index)
+    {
+        const std::string where = "server.genders[" + std::to_string(index) + "]";
+        auto option = readGender((*array)[index], where);
+        for (const auto &other : config.genders)
+        {
+            if (lowerAscii(other.key) == lowerAscii(option.key))
+            {
+                throw std::runtime_error(where + ": key \"" + option.key + "\" is used twice");
+            }
+        }
+        config.genders.push_back(std::move(option));
+    }
+    return config;
+}
 } // namespace
 
 std::string loadScreenFile(const std::filesystem::path &path)
@@ -513,5 +689,27 @@ const MenuItem *findMenuItem(const MenuNode &menu, const std::string &line)
         }
     }
     return nullptr;
+}
+
+ServerConfig loadServerConfig(const std::filesystem::path &path)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (!file)
+    {
+        throw std::runtime_error("cannot open server configuration " + path.u8string());
+    }
+    std::string text{std::istreambuf_iterator<char>(file), {}};
+    if (text.compare(0, 3, "\xef\xbb\xbf") == 0)
+    {
+        text.erase(0, 3);
+    }
+    try
+    {
+        return buildServerConfig(JsonReader(text).document());
+    }
+    catch (const std::exception &error)
+    {
+        throw std::runtime_error(path.u8string() + ": " + error.what());
+    }
 }
 } // namespace wccmmud::host

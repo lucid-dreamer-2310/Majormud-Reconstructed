@@ -142,6 +142,25 @@ extern "C"
             });
     }
 
+    int WCCMMUD_CALL wccmmud_connect_account(uint32_t session_id, const char *account_utf8, uint8_t account_sex)
+    {
+        return guarded(
+            [&]()
+            {
+                if (!gRuntime || !account_utf8 || account_utf8[0] == '\0')
+                {
+                    setError("runtime is not initialized or account is empty");
+                    return 0;
+                }
+                if (account_sex != 0 && account_sex != 'M' && account_sex != 'F')
+                {
+                    setError("account_sex must be 'M', 'F' or 0");
+                    return 0;
+                }
+                return gRuntime->connectAccount(session_id, account_utf8, account_sex) ? 1 : 0;
+            });
+    }
+
     void WCCMMUD_CALL wccmmud_disconnect(uint32_t session_id)
     {
         guarded(

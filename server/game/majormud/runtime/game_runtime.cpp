@@ -768,6 +768,22 @@ void GameRuntime::shutdown(bool retainRecoveryMarker)
 bool GameRuntime::connect(std::uint32_t sessionId)
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    return openSession(sessionId, nullptr, 0);
+}
+
+bool GameRuntime::connectAccount(std::uint32_t sessionId, const std::string &account, std::uint8_t accountSex)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!openSession(sessionId, &account, accountSex))
+    {
+        return false;
+    }
+    // The host has authenticated the account: run the password step's character lookup at once.
+    return submitLineLocked(sessions_.at(sessionId), std::string());
+}
+
+bool GameRuntime::openSession(std::uint32_t sessionId, const std::string *hostAccount, std::uint8_t accountSex)
+{
     if (!initialized_ || sessions_.find(sessionId) != sessions_.end())
     {
         return false;
@@ -798,6 +814,17 @@ bool GameRuntime::connect(std::uint32_t sessionId)
         vacantPlayerSlots_[session.nativeSlot])
     {
         *vacantPlayerSlots_[session.nativeSlot] = PlayerRecord{};
+    }
+    if (hostAccount)
+    {
+        session.hostAccount = true;
+        session.hostAccountSex = accountSex;
+        session.account = lowercase(hostAccount->substr(0, 29));
+        session.commandState.userAlias = session.account;
+        session.commandState.userDailyValue = 0;
+        session.state = LoginState::password;
+        sessions_.emplace(sessionId, std::move(session));
+        return true;
     }
     session.output = "\x1b[2J\x1b[H";
     session.output += kHeading;
@@ -1472,6 +1499,12 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
     case LoginState::createAnswer:
         if (line.empty() || (line[0] != 'y' && line[0] != 'Y'))
         {
+            if (session.hostAccount)
+            {
+                session.output += "Character creation cancelled.\r\n";
+                session.state = LoginState::closing;
+                return;
+            }
             session.output += "Character creation cancelled.\r\nAccount name: ";
             session.account.clear();
             session.state = LoginState::account;
@@ -1479,6 +1512,14 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
         }
         // Worldgroup records the caller's sex at account signup, and create_player
         // (character_methods.cpp) copies that account value into the new player.
+        if (session.hostAccountSex != 0)
+        {
+            // Recorded by the host at account signup.
+            session.commandState.accountSex = session.hostAccountSex;
+            session.output += "Character name: ";
+            session.state = LoginState::characterName;
+            return;
+        }
         session.output += "Are you male, or female (M/F)? ";
         session.state = LoginState::accountSex;
         return;
@@ -1508,9 +1549,15 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
         if (lowercase(word) == session_entry_text::exitKeyword)
         {
             session.character.reset();
+            session.commandState.host.substateAt1C = 0x38;
+            if (session.hostAccount)
+            {
+                session.state = LoginState::closing;
+                session.output += "\r\nCharacter creation cancelled.\r\n";
+                return;
+            }
             session.account.clear();
             session.state = LoginState::account;
-            session.commandState.host.substateAt1C = 0x38;
             session.output += "\r\nCharacter creation cancelled.\r\nAccount name: ";
             return;
         }
@@ -1952,6 +1999,12 @@ void GameRuntime::abandonCreationEditor(Session &session, std::string_view messa
         std::string output;
         displaySharedMainMenu(*world_, session.nativeSlot, host, output);
         host.emit(session.nativeSlot, output);
+        return;
+    }
+    if (session.hostAccount)
+    {
+        session.state = LoginState::closing;
+        session.output += "\r\nCharacter creation cancelled.\r\n";
         return;
     }
     session.account.clear();

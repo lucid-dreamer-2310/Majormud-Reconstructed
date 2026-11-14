@@ -34,9 +34,11 @@ int closesocket(SOCKET socket)
 #include "terminal_control.hpp"
 #include "mail_capture.hpp"
 #include "host_menu.hpp"
+#include "host_accounts.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -45,6 +47,7 @@ int closesocket(SOCKET socket)
 #include <filesystem>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -94,6 +97,8 @@ struct Options
         std::filesystem::path menu;
         // gameplay.ini for the module (sets WCCMMUD_WORLD_SETTINGS).
         std::filesystem::path settings;
+        // server.json: board name and host accounts. With it, callers log in to the host as on Worldgroup.
+        std::filesystem::path server;
 };
 
 struct Api
@@ -118,6 +123,7 @@ struct Api
         wccmmud_input_mode_fn inputMode = nullptr;
         wccmmud_set_terminal_control_handler_fn setTerminalControlHandler = nullptr;
         wccmmud_set_mail_service_fn setMailService = nullptr;
+        wccmmud_connect_account_fn connectAccount = nullptr;
 
         template <typename T> T symbol(const char *name)
         {
@@ -171,6 +177,12 @@ struct Api
 #else
             setMailService = reinterpret_cast<wccmmud_set_mail_service_fn>(dlsym(module, "wccmmud_set_mail_service"));
 #endif
+#ifdef _WIN32
+            connectAccount =
+                reinterpret_cast<wccmmud_connect_account_fn>(GetProcAddress(module, "wccmmud_connect_account"));
+#else
+            connectAccount = reinterpret_cast<wccmmud_connect_account_fn>(dlsym(module, "wccmmud_connect_account"));
+#endif
         }
 
         ~Api()
@@ -205,6 +217,26 @@ struct Client : wccmmud::host::TerminalBuffers
         std::vector<const wccmmud::host::MenuNode *> menuStack;
         std::vector<std::string> menuLines;
         bool closeAfterFlush = false;
+
+        // Host login (with --server). None once the caller has logged in, or when there is no host login.
+        enum class LoginStep : std::uint8_t
+        {
+            none,
+            userId,
+            password,
+            newUserId,
+            newPassword,
+            gender,
+        };
+        LoginStep loginStep = LoginStep::none;
+        // Typed input is not echoed (password prompts).
+        bool hideInput = false;
+        int failedLogins = 0;
+        std::string typedUserId;
+        std::string newPassword;
+        // The authenticated account, handed to the game module.
+        std::string account;
+        char accountSex = 0;
 };
 
 // The callback changes queues only; status dispatch must wait for the native
@@ -350,6 +382,10 @@ Options parseOptions(int argc, char **argv)
         {
             options.settings = next("--settings");
         }
+        else if (argument == "--server")
+        {
+            options.server = next("--server");
+        }
         else if (argument == "--once")
         {
             options.once = true;
@@ -366,7 +402,8 @@ Options parseOptions(int argc, char **argv)
                          "         [--mail-dir <local capture directory>] [--server-id STANDALONE]\n"
                          "         [--mail-copy <recipient>] (captured locally, no external mail)\n"
                          "         [--settings <gameplay.ini>]\n"
-                         "         [--splash <screen.ans>] [--menu <menu.json>] (host branding)\n";
+                         "         [--splash <screen.ans>] [--menu <menu.json>] (host branding)\n"
+                         "         [--server <server.json>] (board name and host accounts)\n";
             std::exit(0);
         }
         else
@@ -489,6 +526,20 @@ void submitCurrentLine(Api &api, Client &client)
 {
     if (client.sessionId == 0)
     {
+        // Host lines run after the whole receive is read. A password typed ahead in the same receive as its User-ID
+        // must not be echoed meanwhile, so hide input as soon as the User-ID line ends.
+        if ((client.loginStep == Client::LoginStep::userId || client.loginStep == Client::LoginStep::newUserId) &&
+            client.menuLines.empty() && client.line.find_first_not_of(" \t") != std::string::npos)
+        {
+            const auto first = client.line.find_first_not_of(" \t");
+            const auto last = client.line.find_last_not_of(" \t");
+            std::string typed = client.line.substr(first, last - first + 1);
+            for (char &c : typed)
+            {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            client.hideInput = client.loginStep == Client::LoginStep::newUserId || typed != "new";
+        }
         client.menuLines.push_back(client.line);
     }
     else
@@ -517,6 +568,16 @@ void dispatchTerminalStatuses(Api &api, Client &client)
         client.pendingStatuses.pop_front();
         submitCurrentLine(api, client);
     }
+}
+
+// The game's input mode, or the host's own while the caller is outside the game (1 hides a password).
+int inputModeFor(Api &api, const Client &client)
+{
+    if (client.sessionId == 0)
+    {
+        return client.hideInput ? 1 : 0;
+    }
+    return api.inputMode(client.sessionId);
 }
 
 void consumeInput(Api &api, Client &client, const char *bytes, int count)
@@ -564,7 +625,7 @@ void consumeInput(Api &api, Client &client, const char *bytes, int count)
             client.telnetState = Client::TelnetState::data;
             if (byte == 255)
             {
-                if (api.inputMode(client.sessionId) == 4)
+                if (inputModeFor(api, client) == 4)
                 {
                     raw.push_back(static_cast<char>(byte));
                 }
@@ -598,7 +659,7 @@ void consumeInput(Api &api, Client &client, const char *bytes, int count)
             client.telnetState = Client::TelnetState::command;
             continue;
         }
-        const auto inputMode = api.inputMode(client.sessionId);
+        const auto inputMode = inputModeFor(api, client);
         if (inputMode == 4)
         {
             // The game reads every available byte, including control keys and NUL; the host does no line editing.
@@ -683,14 +744,265 @@ std::string telnetText(const std::string &text)
     return result;
 }
 
+// The module's player-state directory (WCCMMUD_PLAYER_STATE_DIR, or state under the working directory).
+std::filesystem::path playerStateDirectory()
+{
+    const auto *state = std::getenv("WCCMMUD_PLAYER_STATE_DIR");
+    return std::filesystem::absolute(state && *state ? std::filesystem::u8path(state)
+                                                     : std::filesystem::current_path() / "state");
+}
+
 void showMenu(Client &client)
 {
     client.pendingOutput += telnetText(wccmmud::host::renderMenu(*client.menuStack.back()));
 }
 
-// Runs the lines a caller entered in the host menu. Choosing the game connects a module session; any later lines
-// in the same batch go to the game.
-void handleMenuLines(Api &api, Client &client, std::uint32_t &nextSessionId)
+// What the host's line handlers need besides the caller.
+struct Host
+{
+        Api &api;
+        const wccmmud::host::ServerConfig *server;
+        wccmmud::host::AccountStore *accounts;
+        const std::string &splash;
+        const wccmmud::host::MenuNode *menu;
+        std::unordered_map<SOCKET, Client> &clients;
+        std::uint32_t &nextSessionId;
+};
+
+// A small banner with the board's name, shown on connect before the User-ID prompt.
+std::string serverBanner(const wccmmud::host::ServerConfig &server)
+{
+    const std::string rule(server.name.size() + 4, '=');
+    return "\x1b[2J\x1b[H\x1b[1;36m" + rule + "\r\n  \x1b[1;37m" + server.name + "\x1b[1;36m\r\n" + rule +
+           "\x1b[0m\r\n\r\n";
+}
+
+void promptLogin(Client &client)
+{
+    client.loginStep = Client::LoginStep::userId;
+    client.hideInput = false;
+    client.pendingOutput += "If you already have a User-ID on this system, type it in and press ENTER.\r\n"
+                            "Otherwise type \"NEW\": ";
+}
+
+void promptNewUserId(const Host &host, Client &client)
+{
+    client.loginStep = Client::LoginStep::newUserId;
+    client.hideInput = false;
+    client.pendingOutput +=
+        telnetText("\r\nChoose a User-ID (" + describeUsernameRules(*host.server) + "), or press ENTER to go back: ");
+}
+
+void promptNewPassword(const Host &host, Client &client)
+{
+    client.loginStep = Client::LoginStep::newPassword;
+    client.hideInput = true;
+    client.pendingOutput += "Choose a password (" + std::to_string(host.server->passwordMinimum) + "-" +
+                            std::to_string(host.server->passwordMaximum) + " characters): ";
+}
+
+void promptGender(const Host &host, Client &client)
+{
+    client.loginStep = Client::LoginStep::gender;
+    client.hideInput = false;
+    std::string text = "\r\nGender:\r\n";
+    std::string keys;
+    for (const auto &option : host.server->genders)
+    {
+        text += "  [" + option.key + "] " + option.label + "\r\n";
+        keys += (keys.empty() ? "" : ",") + option.key;
+    }
+    client.pendingOutput += telnetText(text + "Choose one (" + keys + "): ");
+}
+
+bool accountOnline(const Host &host, const Client &self, const std::string &userId)
+{
+    const auto key = wccmmud::host::accountKey(userId);
+    for (const auto &[socket, other] : host.clients)
+    {
+        if (&other != &self && !other.account.empty() && wccmmud::host::accountKey(other.account) == key)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Connects the game module for the caller: as the authenticated account when there is one.
+bool enterGame(Host &host, Client &client)
+{
+    const auto sessionId = host.nextSessionId++;
+    const bool connected = client.account.empty()
+                               ? host.api.connect(sessionId) != 0
+                               : host.api.connectAccount(sessionId, client.account.c_str(),
+                                                         static_cast<std::uint8_t>(client.accountSex)) != 0;
+    if (!connected)
+    {
+        client.pendingOutput += "\r\nThe game is not available right now.\r\n";
+        return false;
+    }
+    client.sessionId = sessionId;
+    client.line.clear();
+    client.lineCursor = 0;
+    std::cout << "session " << sessionId << " entered the game\n";
+    return true;
+}
+
+// Logged in: the board's splash, then its menu (or the game when there is no menu).
+void finishLogin(Host &host, Client &client, const wccmmud::host::Account &account)
+{
+    client.loginStep = Client::LoginStep::none;
+    client.hideInput = false;
+    client.account = account.userId;
+    client.accountSex = 0;
+    for (const auto &option : host.server->genders)
+    {
+        if (option.key == account.gender)
+        {
+            client.accountSex = option.gameSex;
+        }
+    }
+    std::cout << "caller logged in as " << account.userId << "\n";
+    client.pendingOutput += telnetText(host.splash);
+    if (host.menu)
+    {
+        client.menuStack.push_back(host.menu);
+        showMenu(client);
+    }
+    else if (!enterGame(host, client))
+    {
+        client.closeAfterFlush = true;
+    }
+}
+
+void handleLoginLine(Host &host, Client &client, const std::string &typed)
+{
+    using Step = Client::LoginStep;
+    const auto line = [&]
+    {
+        const auto first = typed.find_first_not_of(" \t");
+        const auto last = typed.find_last_not_of(" \t");
+        return first == std::string::npos ? std::string() : typed.substr(first, last - first + 1);
+    }();
+    switch (client.loginStep)
+    {
+    case Step::none:
+        return;
+    case Step::userId:
+        if (line.empty())
+        {
+            promptLogin(client);
+            return;
+        }
+        if (wccmmud::host::accountKey(line) == "new")
+        {
+            promptNewUserId(host, client);
+            return;
+        }
+        client.typedUserId = line;
+        client.loginStep = Step::password;
+        client.hideInput = true;
+        client.pendingOutput += "Enter your password: ";
+        return;
+    case Step::password:
+    {
+        client.hideInput = false;
+        const auto *account = host.accounts->find(client.typedUserId);
+        if (!host.accounts->verify(client.typedUserId, typed))
+        {
+            std::cout << "failed login\n";
+            if (++client.failedLogins >= host.server->maximumLoginAttempts)
+            {
+                client.pendingOutput += "Incorrect User-ID or password. Goodbye!\r\n";
+                client.closeAfterFlush = true;
+                return;
+            }
+            client.pendingOutput += "Incorrect User-ID or password.\r\n\r\n";
+            promptLogin(client);
+            return;
+        }
+        if (accountOnline(host, client, account->userId))
+        {
+            client.pendingOutput += "That User-ID is already online.\r\n\r\n";
+            promptLogin(client);
+            return;
+        }
+        finishLogin(host, client, *account);
+        return;
+    }
+    case Step::newUserId:
+    {
+        if (line.empty())
+        {
+            client.pendingOutput += "\r\n";
+            promptLogin(client);
+            return;
+        }
+        const auto problem = wccmmud::host::checkUsername(*host.server, line);
+        if (!problem.empty())
+        {
+            client.pendingOutput += telnetText(problem + "\r\n");
+            promptNewUserId(host, client);
+            return;
+        }
+        if (host.accounts->find(line))
+        {
+            client.pendingOutput += telnetText("The User-ID \"" + line + "\" is already taken.\r\n");
+            promptNewUserId(host, client);
+            return;
+        }
+        client.typedUserId = line;
+        promptNewPassword(host, client);
+        return;
+    }
+    case Step::newPassword:
+        client.hideInput = false;
+        if (typed.size() < host.server->passwordMinimum || typed.size() > host.server->passwordMaximum)
+        {
+            client.pendingOutput += "A password must be " + std::to_string(host.server->passwordMinimum) + " to " +
+                                    std::to_string(host.server->passwordMaximum) + " characters long.\r\n";
+            promptNewPassword(host, client);
+            return;
+        }
+        client.newPassword = typed;
+        promptGender(host, client);
+        return;
+    case Step::gender:
+    {
+        const wccmmud::host::GenderOption *chosen = nullptr;
+        for (const auto &option : host.server->genders)
+        {
+            if (wccmmud::host::accountKey(option.key) == wccmmud::host::accountKey(line) ||
+                wccmmud::host::accountKey(option.label) == wccmmud::host::accountKey(line))
+            {
+                chosen = &option;
+            }
+        }
+        if (!chosen)
+        {
+            promptGender(host, client);
+            return;
+        }
+        // Another caller may have taken the User-ID while this one typed a password.
+        if (!host.accounts->create(client.typedUserId, client.newPassword, chosen->key))
+        {
+            client.newPassword.clear();
+            client.pendingOutput += telnetText("The User-ID \"" + client.typedUserId + "\" is already taken.\r\n");
+            promptNewUserId(host, client);
+            return;
+        }
+        client.newPassword.clear();
+        std::cout << "new account " << client.typedUserId << "\n";
+        client.pendingOutput += telnetText("\r\nWelcome, " + client.typedUserId + "! Your account is ready.\r\n");
+        finishLogin(host, client, *host.accounts->find(client.typedUserId));
+        return;
+    }
+    }
+}
+
+// Runs the lines a caller entered outside the game: host login, then the host menu. Choosing the game connects a
+// module session; any later lines in the same batch go to the game.
+void handleHostLines(Host &host, Client &client)
 {
     using wccmmud::host::MenuItem;
     const auto lines = std::move(client.menuLines);
@@ -699,12 +1011,21 @@ void handleMenuLines(Api &api, Client &client, std::uint32_t &nextSessionId)
     {
         if (client.sessionId != 0)
         {
-            api.submitLine(client.sessionId, line.c_str());
+            host.api.submitLine(client.sessionId, line.c_str());
             continue;
         }
         if (client.closeAfterFlush)
         {
             return;
+        }
+        if (client.loginStep != Client::LoginStep::none)
+        {
+            handleLoginLine(host, client, line);
+            continue;
+        }
+        if (client.menuStack.empty())
+        {
+            continue;
         }
         const auto *item = wccmmud::host::findMenuItem(*client.menuStack.back(), line);
         if (!item)
@@ -719,20 +1040,11 @@ void handleMenuLines(Api &api, Client &client, std::uint32_t &nextSessionId)
         switch (item->action)
         {
         case MenuItem::Action::majormud:
-        {
-            const auto sessionId = nextSessionId++;
-            if (!api.connect(sessionId))
+            if (!enterGame(host, client))
             {
-                client.pendingOutput += "\r\nThe game is not available right now.\r\n";
                 showMenu(client);
-                break;
             }
-            client.sessionId = sessionId;
-            client.line.clear();
-            client.lineCursor = 0;
-            std::cout << "session " << sessionId << " entered the game\n";
             break;
-        }
         case MenuItem::Action::exit:
             client.closeAfterFlush = true;
             return;
@@ -776,8 +1088,19 @@ int run(const Options &options)
     selectSettingsFile(options.settings);
     const std::string splash = options.splash.empty() ? std::string() : wccmmud::host::loadScreenFile(options.splash);
     const auto menu = options.menu.empty() ? nullptr : wccmmud::host::loadMenuFile(options.menu);
+    std::optional<wccmmud::host::ServerConfig> server;
+    std::optional<wccmmud::host::AccountStore> accounts;
+    if (!options.server.empty())
+    {
+        server = wccmmud::host::loadServerConfig(options.server);
+        accounts.emplace(playerStateDirectory() / "accounts.tsv");
+    }
     Api api;
     api.load(options.dll);
+    if (server && !api.connectAccount)
+    {
+        throw std::runtime_error("--server needs a game module with wccmmud_connect_account");
+    }
     if (api.abiVersion() != WCCMMUD_ABI_VERSION)
     {
         throw std::runtime_error("DLL ABI version does not match the host");
@@ -852,6 +1175,13 @@ int run(const Options &options)
         std::unordered_map<SOCKET, Client> clients;
         TerminalRegistration terminalRegistration(api, clients);
         std::uint32_t nextSessionId = 1;
+        const auto *serverConfig = server ? &*server : nullptr;
+        auto *accountStore = accounts ? &*accounts : nullptr;
+        Host host{api, serverConfig, accountStore, splash, menu.get(), clients, nextSessionId};
+        if (accounts)
+        {
+            std::cout << "Accounts: " << accounts->path().u8string() << "\n";
+        }
         bool hadClient = false;
         auto previousTick = std::chrono::steady_clock::now();
 
@@ -908,7 +1238,7 @@ int run(const Options &options)
                     }
                     setNonBlocking(accepted);
                     std::uint32_t sessionId = 0;
-                    if (!menu)
+                    if (!menu && !server)
                     {
                         sessionId = nextSessionId++;
                         if (!api.connect(sessionId))
@@ -926,11 +1256,20 @@ int run(const Options &options)
                     const char negotiation[] = {static_cast<char>(255), static_cast<char>(251), 3,
                                                 static_cast<char>(255), static_cast<char>(251), 1};
                     client.pendingOutput.assign(negotiation, sizeof negotiation);
-                    client.pendingOutput += telnetText(splash);
-                    if (menu)
+                    if (server)
                     {
-                        client.menuStack.push_back(menu.get());
-                        showMenu(client);
+                        // As on Worldgroup: the board's name, then the User-ID prompt; the splash follows login.
+                        client.pendingOutput += telnetText(serverBanner(*server));
+                        promptLogin(client);
+                    }
+                    else
+                    {
+                        client.pendingOutput += telnetText(splash);
+                        if (menu)
+                        {
+                            client.menuStack.push_back(menu.get());
+                            showMenu(client);
+                        }
                     }
                     clients.emplace(accepted, std::move(client));
                     hadClient = true;
@@ -940,7 +1279,7 @@ int run(const Options &options)
                     }
                     else
                     {
-                        std::cout << "caller connected to the host menu\n";
+                        std::cout << "caller connected to the host\n";
                     }
                 }
             }
@@ -972,7 +1311,7 @@ int run(const Options &options)
             {
                 if (!client.menuLines.empty())
                 {
-                    handleMenuLines(api, client, nextSessionId);
+                    handleHostLines(host, client);
                 }
                 dispatchTerminalStatuses(api, client);
             }
@@ -1001,6 +1340,7 @@ int run(const Options &options)
                 {
                     if (client.menuStack.empty())
                     {
+                        // No host menu: leaving the game ends the call.
                         closed.push_back(socketHandle);
                         continue;
                     }
@@ -1030,7 +1370,7 @@ int run(const Options &options)
                 }
                 else
                 {
-                    std::cout << "caller left the host menu\n";
+                    std::cout << "caller left the host\n";
                 }
                 closesocket(socketHandle);
                 clients.erase(found);
