@@ -1,0 +1,21 @@
+{
+  "name": "Your Board Name Here",
+  "username": {
+    "min_length": 3,
+    "max_length": 20,
+    "letters": true,
+    "digits": true,
+    "extra": " -'.",
+    "first_must_be_letter": true
+  },
+  "password": {
+    "min_length": 4,
+    "max_length": 20
+  },
+  "max_login_attempts": 3,
+  "genders": [
+    { "key": "M", "label": "Male", "game_sex": "M" },
+    { "key": "F", "label": "Female", "game_sex": "F" },
+    { "key": "O", "label": "Other", "game_sex": "ask" }
+  ]
+}

@@ -43,6 +43,7 @@ class GameRuntime final : public RandomSource
             return recoveryMarkerPath_;
         }
         bool connect(std::uint32_t sessionId);
+        bool connectAccount(std::uint32_t sessionId, const std::string &account, std::uint8_t accountSex);
         void disconnect(std::uint32_t sessionId);
         bool submitLine(std::uint32_t sessionId, std::string line);
         bool submitBytes(std::uint32_t sessionId, const std::uint8_t *bytes, std::uint32_t length);
@@ -137,6 +138,11 @@ class GameRuntime final : public RandomSource
                 bool loginMainMenu = false;
                 // The player quit to the main menu; E reloads the saved character first.
                 bool reloadOnEnter = false;
+                // The host authenticated the account (wccmmud_connect_account): no account prompt, and leaving
+                // character creation closes the session.
+                bool hostAccount = false;
+                // Sex recorded by the host at signup ('M' or 'F'), or 0 to ask during character creation.
+                std::uint8_t hostAccountSex = 0;
                 // The Worldgroup form editor while the character editor is open.
                 std::shared_ptr<StatEditorSession> statEditor;
                 bool fighting = false;
@@ -153,6 +159,7 @@ class GameRuntime final : public RandomSource
 
         void handleLogin(Session &session, const std::string &line);
         bool submitLineLocked(Session &session, std::string line);
+        bool openSession(std::uint32_t sessionId, const std::string *hostAccount, std::uint8_t accountSex);
         void processCharacterBytes(Session &session);
         void releaseCharacterBytes(Session &session);
         void handleCommand(Session &session, const std::string &line, bool pending = false);

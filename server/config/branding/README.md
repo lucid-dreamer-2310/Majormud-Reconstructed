@@ -3,15 +3,16 @@
 A board can put its own name and art in front of the game. Two files, both optional, are passed to `wgserver`:
 
 ```powershell
-.\wgserver.exe --dll .\wccmmud.dll --dat-dir .\dats\v1.11p --settings .\gameplay.ini `
+.\wgserver.exe --dll .\wccmmud.dll --dat-dir .\dats\v1.11p --settings .\gameplay.ini --server .\server.json `
   --splash .\branding\splash.ans --menu .\branding\menu.json --bind 0.0.0.0 --port 2323
 ```
 
-With neither option the host behaves as before: callers go straight to the game's account prompt.
+With neither option the host behaves as before: callers go straight to the game's account prompt. `--server` adds
+host accounts and the board's name; see [server settings](../server-settings.md).
 
 ## Splash screen: `splash.ans`
 
-Sent once, as soon as a caller connects. It is plain text or ANSI art in CP437 (the encoding of most BBS art
+Sent once: after the caller logs in when `--server` is used, otherwise as soon as a caller connects. It is plain text or ANSI art in CP437 (the encoding of most BBS art
 editors, such as PabloDraw or TheDraw). Lines may end in CRLF or LF; a SAUCE record at the end of the file is
 ignored. The supplied file is a placeholder box that says "YOUR BOARD NAME HERE".
 

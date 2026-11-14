@@ -1812,7 +1812,7 @@ target_link_libraries(generator_create_spell_check PRIVATE wccmmud_check_runtime
     endif()
 endif()
 
-add_executable(wgserver wgs/wgserver.cpp wgs/host_menu.cpp)
+add_executable(wgserver wgs/wgserver.cpp wgs/host_menu.cpp wgs/host_accounts.cpp)
 target_compile_features(wgserver PRIVATE cxx_std_17)
 target_include_directories(wgserver PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/game/majormud/runtime")

@@ -72,6 +72,8 @@ def inputs(kind: str, binary_directory: Path, runtime_directory: Path | None) ->
 
     if kind != "windows-nightmare-redux":
         files["gameplay-settings.md"] = CONFIG_DIRECTORY / "gameplay-settings.md"
+        files["server.json"] = CONFIG_DIRECTORY / "server.json"
+        files["server-settings.md"] = CONFIG_DIRECTORY / "server-settings.md"
         for name in BRANDING_FILES:
             files[f"branding/{name}"] = CONFIG_DIRECTORY / "branding" / name
 
@@ -100,13 +102,16 @@ def instructions(kind: str) -> bytes:
         return ("\n".join(lines) + "\n").encode("utf-8")
     if kind == "windows-server":
         command = (".\\wgserver.exe --dll .\\wccmmud.dll --dat-dir .\\dats\\v1.11p --settings .\\gameplay.ini "
-                   "--splash .\\branding\\splash.ans --menu .\\branding\\menu.json --bind 127.0.0.1 --port 2323")
+                   "--server .\\server.json --splash .\\branding\\splash.ans --menu .\\branding\\menu.json "
+                   "--bind 127.0.0.1 --port 2323")
     elif kind == "linux-server":
         command = ("./wgserver --dll ./wccmmud.so --dat-dir ./dats/v1.11p --settings ./gameplay.ini "
-                   "--splash ./branding/splash.ans --menu ./branding/menu.json --bind 127.0.0.1 --port 2323")
+                   "--server ./server.json --splash ./branding/splash.ans --menu ./branding/menu.json "
+                   "--bind 127.0.0.1 --port 2323")
     elif kind == "macos-server":
         command = ("./wgserver --dll ./wccmmud.dylib --dat-dir ./dats/v1.11p --settings ./gameplay.ini "
-                   "--splash ./branding/splash.ans --menu ./branding/menu.json --bind 127.0.0.1 --port 2323")
+                   "--server ./server.json --splash ./branding/splash.ans --menu ./branding/menu.json "
+                   "--bind 127.0.0.1 --port 2323")
     else:
         raise ValueError(f"Unsupported package kind: {kind}")
     lines = [
@@ -115,8 +120,10 @@ def instructions(kind: str) -> bytes:
         command,
         "",
         "Game settings: gameplay.ini (see gameplay-settings.md). Restart the server after editing.",
+        "Board name and account rules (User-ID, password, gender): server.json (see server-settings.md).",
+        "Accounts are kept in state/accounts.tsv.",
         "Your board's splash screen and menu: branding/ (see branding/README.md).",
-        "Leave out --splash and --menu to go straight to the game's login.",
+        "Leave out --server, --splash and --menu to go straight to the game's login.",
         "",
         "This is the reconstructed game and host, not the original Worldgroup 3.30 server or stock DLL.",
         "Use test credentials for the reconstructed localhost login.",

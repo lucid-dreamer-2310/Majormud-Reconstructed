@@ -52,4 +52,35 @@ std::string renderMenu(const MenuNode &menu);
 
 // The item whose key equals the trimmed line, ignoring ASCII case, or nullptr.
 const MenuItem *findMenuItem(const MenuNode &menu, const std::string &line);
+
+struct GenderOption
+{
+        std::string key;
+        std::string label;
+        // The sex the game records for the account: 'M', 'F', or 0 to ask during character creation.
+        char gameSex = 0;
+};
+
+// server.json: the board's name and its account rules. Like Worldgroup, the host owns accounts; the game module
+// receives an authenticated account.
+struct ServerConfig
+{
+        std::string name;
+        std::size_t usernameMinimum = 3;
+        std::size_t usernameMaximum = 20;
+        bool usernameLetters = true;
+        bool usernameDigits = true;
+        std::string usernameExtra = " -'.";
+        bool usernameFirstLetter = true;
+        std::size_t passwordMinimum = 4;
+        std::size_t passwordMaximum = 20;
+        int maximumLoginAttempts = 3;
+        std::vector<GenderOption> genders;
+};
+
+// The longest User-ID the game module keeps (its account key is the first 29 bytes).
+constexpr std::size_t kMaximumUsernameLength = 29;
+
+// Parses server.json. Throws std::runtime_error naming the file and the problem.
+ServerConfig loadServerConfig(const std::filesystem::path &path);
 } // namespace wccmmud::host
