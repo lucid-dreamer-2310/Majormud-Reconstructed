@@ -35,13 +35,16 @@ int closesocket(SOCKET socket)
 #include "mail_capture.hpp"
 #include "host_menu.hpp"
 #include "host_accounts.hpp"
+#include "host_login_text.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <charconv>
 #include <cstdint>
 #include <filesystem>
@@ -224,16 +227,25 @@ struct Client : wccmmud::host::TerminalBuffers
             none,
             userId,
             password,
-            newUserId,
-            newPassword,
             gender,
+            newUserId,
+            confirmUserId,
+            newPassword,
+            reenterPassword,
+            writeItDown,
         };
         LoginStep loginStep = LoginStep::none;
-        // Typed input is not echoed (password prompts).
-        bool hideInput = false;
+        // Typed input echoes as '*' (password prompts), and input past inputLimit characters is ignored (0: none).
+        bool maskInput = false;
+        std::size_t inputLimit = 0;
+        // Worldgroup's strike count: unknown User-IDs, then wrong passwords.
         int failedLogins = 0;
         std::string typedUserId;
         std::string newPassword;
+        std::string newGender;
+        // Bytes received after a completed host login line, held until that line has been handled so that the
+        // next prompt's echo rule (a masked password) applies to them.
+        std::string heldInput;
         // The authenticated account, handed to the game module.
         std::string account;
         char accountSex = 0;
@@ -526,20 +538,6 @@ void submitCurrentLine(Api &api, Client &client)
 {
     if (client.sessionId == 0)
     {
-        // Host lines run after the whole receive is read. A password typed ahead in the same receive as its User-ID
-        // must not be echoed meanwhile, so hide input as soon as the User-ID line ends.
-        if ((client.loginStep == Client::LoginStep::userId || client.loginStep == Client::LoginStep::newUserId) &&
-            client.menuLines.empty() && client.line.find_first_not_of(" \t") != std::string::npos)
-        {
-            const auto first = client.line.find_first_not_of(" \t");
-            const auto last = client.line.find_last_not_of(" \t");
-            std::string typed = client.line.substr(first, last - first + 1);
-            for (char &c : typed)
-            {
-                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            }
-            client.hideInput = client.loginStep == Client::LoginStep::newUserId || typed != "new";
-        }
         client.menuLines.push_back(client.line);
     }
     else
@@ -575,7 +573,7 @@ int inputModeFor(Api &api, const Client &client)
 {
     if (client.sessionId == 0)
     {
-        return client.hideInput ? 1 : 0;
+        return 0;
     }
     return api.inputMode(client.sessionId);
 }
@@ -680,19 +678,20 @@ void consumeInput(Api &api, Client &client, const char *bytes, int count)
             client.previousWasCarriageReturn = byte == '\r';
             continue;
         }
-        if (byte == '\r')
+        if (byte == '\r' || (byte == '\n' && !client.previousWasCarriageReturn))
         {
             client.pendingOutput += "\r\n";
+            const bool loginLine = client.sessionId == 0 && client.loginStep != Client::LoginStep::none;
             submitCurrentLine(api, client);
-            client.previousWasCarriageReturn = true;
+            client.previousWasCarriageReturn = byte == '\r';
+            if (loginLine)
+            {
+                client.heldInput.assign(bytes + index + 1, static_cast<std::size_t>(count - index - 1));
+                break;
+            }
         }
         else if (byte == '\n')
         {
-            if (!client.previousWasCarriageReturn)
-            {
-                client.pendingOutput += "\r\n";
-                submitCurrentLine(api, client);
-            }
             client.previousWasCarriageReturn = false;
         }
         else if (byte == 0)
@@ -704,7 +703,7 @@ void consumeInput(Api &api, Client &client, const char *bytes, int count)
             if (!client.line.empty())
             {
                 eraseInputLeft(client);
-                if (inputMode != 1)
+                if (inputMode != 1 || client.sessionId == 0)
                 {
                     client.pendingOutput += "\b \b";
                 }
@@ -713,11 +712,17 @@ void consumeInput(Api &api, Client &client, const char *bytes, int count)
         }
         else
         {
-            if (client.line.size() < 1024)
+            const bool host = client.sessionId == 0;
+            if (client.line.size() < 1024 &&
+                (!host || client.inputLimit == 0 || client.line.size() < client.inputLimit))
             {
                 client.line.push_back(static_cast<char>(byte));
                 client.lineCursor = client.line.size();
-                if (inputMode != 1 && byte >= 32)
+                if (host && client.maskInput && byte >= 32)
+                {
+                    client.pendingOutput.push_back('*');
+                }
+                else if (inputMode != 1 && byte >= 32)
                 {
                     client.pendingOutput.push_back(static_cast<char>(byte));
                 }
@@ -769,50 +774,133 @@ struct Host
         std::uint32_t &nextSessionId;
 };
 
-// A small banner with the board's name, shown on connect before the User-ID prompt.
+// printf-style formatting for the Worldgroup message texts.
+template <typename... Args> std::string formatText(const char *format, Args... args)
+{
+    const int size = std::snprintf(nullptr, 0, format, args...);
+    std::string result(static_cast<std::size_t>(std::max(size, 0)), '\0');
+    std::snprintf(result.data(), result.size() + 1, format, args...);
+    return result;
+}
+
+// Worldgroup's HELLO greeting with the board's name, shown on connect before the User-ID prompt. The registration
+// number and the "Running Worldgroup" line are left out; the time and date are as Worldgroup prints them.
 std::string serverBanner(const wccmmud::host::ServerConfig &server)
 {
-    const std::string rule(server.name.size() + 4, '=');
-    return "\x1b[2J\x1b[H\x1b[1;36m" + rule + "\r\n  \x1b[1;37m" + server.name + "\x1b[1;36m\r\n" + rule +
-           "\x1b[0m\r\n\r\n";
+    static const char *const months[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+                                         "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+    const auto now = std::time(nullptr);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    char when[32];
+    std::snprintf(when, sizeof when, "%02d:%02d %02d-%s-%02d", local.tm_hour, local.tm_min, local.tm_mday,
+                  months[local.tm_mon], local.tm_year % 100);
+    return "\x1b[0m\r\n\r\n            \x1b[1;5;35mWELCOME!\r\n\r\n\x1b[0;1;32m" + server.name +
+           "\r\nONLINE 38400 BAUD AT " + when + "\r\n";
 }
 
-void promptLogin(Client &client)
+// Sets what the next host line is: the step, whether it echoes as '*', and the longest input accepted.
+void expect(Client &client, Client::LoginStep step, bool masked = false, std::size_t limit = 0)
 {
-    client.loginStep = Client::LoginStep::userId;
-    client.hideInput = false;
-    client.pendingOutput += "If you already have a User-ID on this system, type it in and press ENTER.\r\n"
-                            "Otherwise type \"NEW\": ";
+    client.loginStep = step;
+    client.maskInput = masked;
+    client.inputLimit = limit;
 }
 
-void promptNewUserId(const Host &host, Client &client)
+void promptLogin(Client &client, const char *message = wccmmud::host::text::kEnterUserId)
 {
-    client.loginStep = Client::LoginStep::newUserId;
-    client.hideInput = false;
+    expect(client, Client::LoginStep::userId);
+    client.pendingOutput += message;
+}
+
+std::size_t longestGenderKey(const wccmmud::host::ServerConfig &server)
+{
+    std::size_t longest = 1;
+    for (const auto &option : server.genders)
+    {
+        longest = std::max(longest, option.key.size());
+    }
+    return longest;
+}
+
+// "a, or b" for two labels, "a, b, or c" for more, as GSEX and MRFPLS read for male and female.
+std::string joinChoices(const std::vector<std::string> &choices)
+{
+    std::string text;
+    for (std::size_t i = 0; i < choices.size(); ++i)
+    {
+        text += (i == 0 ? "" : (i + 1 == choices.size() ? ", or " : ", ")) + choices[i];
+    }
+    return text;
+}
+
+// GSEX, built from the configured genders; for Male and Female it is Worldgroup's text exactly.
+void promptGender(const Host &host, Client &client)
+{
+    std::vector<std::string> labels;
+    for (const auto &option : host.server->genders)
+    {
+        std::string label = option.label;
+        for (char &c : label)
+        {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        labels.push_back(label);
+    }
+    const auto question = "Are you " + joinChoices(labels) + "? ";
+    const auto width = longestGenderKey(*host.server);
+    expect(client, Client::LoginStep::gender, false, width);
+    client.pendingOutput += telnetText("\x1b[0m\r\n\x1b[1;36m" + question + "\x1b[47m" + std::string(width, ' ') +
+                                       "\x1b[40m\r\n\x1b[1A\x1b[" + std::to_string(question.size()) + "C\x1b[0;30;47m");
+}
+
+// MRFPLS, built the same way.
+void refuseGender(const Host &host, Client &client)
+{
+    std::vector<std::string> choices;
+    for (const auto &option : host.server->genders)
+    {
+        std::string label = option.label;
+        for (char &c : label)
+        {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        choices.push_back("\"" + option.key + "\" for " + label);
+    }
     client.pendingOutput +=
-        telnetText("\r\nChoose a User-ID (" + describeUsernameRules(*host.server) + "), or press ENTER to go back: ");
+        telnetText("\x1b[0m\r\n\x1b[1;33mVery funny.  Please indicate " + joinChoices(choices) + ".\r\n");
+}
+
+void promptNewUserId(const Host &host, Client &client, bool first)
+{
+    using namespace wccmmud::host::text;
+    expect(client, Client::LoginStep::newUserId, false, host.server->usernameMaximum);
+    if (first)
+    {
+        client.pendingOutput +=
+            formatText(host.server->usernameDigits ? kChooseUserIdDigits : kChooseUserId,
+                       static_cast<int>(host.server->usernameMinimum), static_cast<int>(host.server->usernameMaximum));
+    }
+    else
+    {
+        client.pendingOutput += kEnterUserIdAgain;
+    }
 }
 
 void promptNewPassword(const Host &host, Client &client)
 {
-    client.loginStep = Client::LoginStep::newPassword;
-    client.hideInput = true;
-    client.pendingOutput += "Choose a password (" + std::to_string(host.server->passwordMinimum) + "-" +
-                            std::to_string(host.server->passwordMaximum) + " characters): ";
+    expect(client, Client::LoginStep::newPassword, true, host.server->passwordMaximum);
+    client.pendingOutput += wccmmud::host::text::kEnterNewPassword;
 }
 
-void promptGender(const Host &host, Client &client)
+// After the gender question (or in its place): SIGNUP.C asks for the User-ID next.
+void startUserIdQuestion(Host &host, Client &client)
 {
-    client.loginStep = Client::LoginStep::gender;
-    client.hideInput = false;
-    std::string text = "\r\nGender:\r\n";
-    std::string keys;
-    for (const auto &option : host.server->genders)
-    {
-        text += "  [" + option.key + "] " + option.label + "\r\n";
-        keys += (keys.empty() ? "" : ",") + option.key;
-    }
-    client.pendingOutput += telnetText(text + "Choose one (" + keys + "): ");
+    promptNewUserId(host, client, true);
 }
 
 bool accountOnline(const Host &host, const Client &self, const std::string &userId)
@@ -851,8 +939,7 @@ bool enterGame(Host &host, Client &client)
 // Logged in: the board's splash, then its menu (or the game when there is no menu).
 void finishLogin(Host &host, Client &client, const wccmmud::host::Account &account)
 {
-    client.loginStep = Client::LoginStep::none;
-    client.hideInput = false;
+    expect(client, Client::LoginStep::none);
     client.account = account.userId;
     client.accountSex = 0;
     for (const auto &option : host.server->genders)
@@ -875,8 +962,17 @@ void finishLogin(Host &host, Client &client, const wccmmud::host::Account &accou
     }
 }
 
+void strikeOut(Client &client)
+{
+    client.pendingOutput += wccmmud::host::text::kThreeStrikes;
+    client.closeAfterFlush = true;
+}
+
+// The Worldgroup 3.3 logon (MAJORBBS.C hdlogo) and signup (SIGNUP.C signup) for a demo channel, with the signup
+// questions limited to gender, User-ID and password.
 void handleLoginLine(Host &host, Client &client, const std::string &typed)
 {
+    using namespace wccmmud::host::text;
     using Step = Client::LoginStep;
     const auto line = [&]
     {
@@ -884,116 +980,203 @@ void handleLoginLine(Host &host, Client &client, const std::string &typed)
         const auto last = typed.find_last_not_of(" \t");
         return first == std::string::npos ? std::string() : typed.substr(first, last - first + 1);
     }();
+    const auto firstWord = wccmmud::host::accountKey(line.substr(0, line.find(' ')));
+    const auto yes = !line.empty() && std::toupper(static_cast<unsigned char>(line[0])) == 'Y';
+    const auto &server = *host.server;
     switch (client.loginStep)
     {
     case Step::none:
         return;
     case Step::userId:
+    {
         if (line.empty())
         {
             promptLogin(client);
             return;
         }
-        if (wccmmud::host::accountKey(line) == "new")
+        if (firstWord == "new" || firstWord == "\"new\"")
         {
-            promptNewUserId(host, client);
+            std::cout << "new user signing up\n";
+            client.failedLogins = 0;
+            client.pendingOutput += kNewcomer;
+            if (server.askGender)
+            {
+                promptGender(host, client);
+            }
+            else
+            {
+                client.newGender.clear();
+                startUserIdQuestion(host, client);
+            }
             return;
         }
-        client.typedUserId = line;
-        client.loginStep = Step::password;
-        client.hideInput = true;
-        client.pendingOutput += "Enter your password: ";
-        return;
-    case Step::password:
-    {
-        client.hideInput = false;
-        const auto *account = host.accounts->find(client.typedUserId);
-        if (!host.accounts->verify(client.typedUserId, typed))
+        const auto *account = host.accounts->find(line);
+        if (!account)
         {
-            std::cout << "failed login\n";
-            if (++client.failedLogins >= host.server->maximumLoginAttempts)
+            if (++client.failedLogins >= server.maximumLoginAttempts)
             {
-                client.pendingOutput += "Incorrect User-ID or password. Goodbye!\r\n";
-                client.closeAfterFlush = true;
+                strikeOut(client);
                 return;
             }
-            client.pendingOutput += "Incorrect User-ID or password.\r\n\r\n";
-            promptLogin(client);
+            promptLogin(client, kNoSuchUserId);
             return;
         }
         if (accountOnline(host, client, account->userId))
         {
-            client.pendingOutput += "That User-ID is already online.\r\n\r\n";
-            promptLogin(client);
+            promptLogin(client, kAlreadyOnline);
             return;
         }
-        finishLogin(host, client, *account);
+        client.typedUserId = account->userId;
+        client.failedLogins = 0;
+        expect(client, Step::password, true);
+        client.pendingOutput += kEnterPassword;
         return;
     }
-    case Step::newUserId:
+    case Step::password:
     {
-        if (line.empty())
+        if (!host.accounts->verify(client.typedUserId, typed))
         {
-            client.pendingOutput += "\r\n";
-            promptLogin(client);
+            std::cout << "invalid password attempt\n";
+            if (++client.failedLogins >= server.maximumLoginAttempts)
+            {
+                strikeOut(client);
+                return;
+            }
+            expect(client, Step::password, true);
+            client.pendingOutput += kWrongPassword;
             return;
         }
-        const auto problem = wccmmud::host::checkUsername(*host.server, line);
-        if (!problem.empty())
+        // Another connection may have logged in with this User-ID meanwhile.
+        if (accountOnline(host, client, client.typedUserId))
         {
-            client.pendingOutput += telnetText(problem + "\r\n");
-            promptNewUserId(host, client);
+            promptLogin(client, kAlreadyOnline);
             return;
         }
-        if (host.accounts->find(line))
-        {
-            client.pendingOutput += telnetText("The User-ID \"" + line + "\" is already taken.\r\n");
-            promptNewUserId(host, client);
-            return;
-        }
-        client.typedUserId = line;
-        promptNewPassword(host, client);
+        finishLogin(host, client, *host.accounts->find(client.typedUserId));
         return;
     }
-    case Step::newPassword:
-        client.hideInput = false;
-        if (typed.size() < host.server->passwordMinimum || typed.size() > host.server->passwordMaximum)
-        {
-            client.pendingOutput += "A password must be " + std::to_string(host.server->passwordMinimum) + " to " +
-                                    std::to_string(host.server->passwordMaximum) + " characters long.\r\n";
-            promptNewPassword(host, client);
-            return;
-        }
-        client.newPassword = typed;
-        promptGender(host, client);
-        return;
     case Step::gender:
     {
-        const wccmmud::host::GenderOption *chosen = nullptr;
-        for (const auto &option : host.server->genders)
-        {
-            if (wccmmud::host::accountKey(option.key) == wccmmud::host::accountKey(line) ||
-                wccmmud::host::accountKey(option.label) == wccmmud::host::accountKey(line))
-            {
-                chosen = &option;
-            }
-        }
-        if (!chosen)
+        if (line.empty())
         {
             promptGender(host, client);
             return;
         }
-        // Another caller may have taken the User-ID while this one typed a password.
-        if (!host.accounts->create(client.typedUserId, client.newPassword, chosen->key))
+        const wccmmud::host::GenderOption *chosen = nullptr;
+        for (const auto &option : server.genders)
         {
-            client.newPassword.clear();
-            client.pendingOutput += telnetText("The User-ID \"" + client.typedUserId + "\" is already taken.\r\n");
-            promptNewUserId(host, client);
+            const auto key = wccmmud::host::accountKey(option.key);
+            if (key == wccmmud::host::accountKey(line) || wccmmud::host::accountKey(option.label) == firstWord ||
+                (key.size() == 1 && key[0] == firstWord[0]))
+            {
+                chosen = &option;
+                break;
+            }
+        }
+        if (!chosen)
+        {
+            refuseGender(host, client);
+            promptGender(host, client);
             return;
         }
+        client.newGender = chosen->key;
+        startUserIdQuestion(host, client);
+        return;
+    }
+    case Step::newUserId:
+    {
+        using wccmmud::host::UserIdProblem;
+        auto userId = line;
+        switch (wccmmud::host::checkUserId(server, userId))
+        {
+        case UserIdProblem::invalid:
+            client.pendingOutput += kInvalidUserId;
+            break;
+        case UserIdProblem::reserved:
+            client.pendingOutput += kUnavailableUserId;
+            break;
+        case UserIdProblem::tooShort:
+            client.pendingOutput += formatText(kUserIdTooShort, static_cast<int>(server.usernameMinimum));
+            break;
+        case UserIdProblem::tooLong:
+            client.pendingOutput += formatText(kUserIdTooLong, static_cast<int>(server.usernameMaximum));
+            break;
+        case UserIdProblem::none:
+            if (host.accounts->find(userId) || accountOnline(host, client, userId))
+            {
+                client.pendingOutput += telnetText(formatText(kUserIdTaken, userId.c_str()));
+                break;
+            }
+            client.typedUserId = userId;
+            expect(client, Step::confirmUserId, false, 3);
+            client.pendingOutput += telnetText(formatText(kUserIdPreview, userId.c_str()));
+            return;
+        }
+        promptNewUserId(host, client, false);
+        return;
+    }
+    case Step::confirmUserId:
+        if (!yes)
+        {
+            promptNewUserId(host, client, false);
+            return;
+        }
+        client.pendingOutput += telnetText(formatText(kChoosePassword, client.typedUserId.c_str()));
+        promptNewPassword(host, client);
+        return;
+    case Step::newPassword:
+        if (typed.size() < server.passwordMinimum)
+        {
+            promptNewPassword(host, client);
+            return;
+        }
+        if (typed.size() > server.passwordMaximum)
+        {
+            client.pendingOutput += formatText(kTooLong, static_cast<int>(server.passwordMaximum));
+            promptNewPassword(host, client);
+            return;
+        }
+        if (!server.passwordAllowEasy && wccmmud::host::easyPassword(client.typedUserId, typed))
+        {
+            client.pendingOutput += kEasyPassword;
+            promptNewPassword(host, client);
+            return;
+        }
+        client.newPassword = typed;
+        expect(client, Step::reenterPassword, true, server.passwordMaximum);
+        client.pendingOutput += kReenterPassword;
+        return;
+    case Step::reenterPassword:
+        if (typed.size() < server.passwordMinimum)
+        {
+            expect(client, Step::reenterPassword, true, server.passwordMaximum);
+            client.pendingOutput += kReenterPassword;
+            return;
+        }
+        if (wccmmud::host::accountKey(typed) != wccmmud::host::accountKey(client.newPassword))
+        {
+            client.newPassword.clear();
+            client.pendingOutput += kPasswordsDiffer;
+            promptNewPassword(host, client);
+            return;
+        }
+        expect(client, Step::writeItDown);
+        client.pendingOutput += kWriteItDown;
+        return;
+    case Step::writeItDown:
+    {
+        // Another caller may have taken the User-ID meanwhile.
+        const bool created = host.accounts->create(client.typedUserId, client.newPassword, client.newGender);
         client.newPassword.clear();
+        if (!created)
+        {
+            client.pendingOutput += telnetText(formatText(kUserIdTaken, client.typedUserId.c_str()));
+            promptNewUserId(host, client, false);
+            return;
+        }
         std::cout << "new account " << client.typedUserId << "\n";
-        client.pendingOutput += telnetText("\r\nWelcome, " + client.typedUserId + "! Your account is ready.\r\n");
+        client.pendingOutput += telnetText("\x1b[0m\x1b[2J\r\n\x1b[1;32mWelcome, then, to " + server.name +
+                                           "!\r\n\r\nOne moment, please...\r\n");
         finishLogin(host, client, *host.accounts->find(client.typedUserId));
         return;
     }
@@ -1093,6 +1276,10 @@ int run(const Options &options)
     if (!options.server.empty())
     {
         server = wccmmud::host::loadServerConfig(options.server);
+        for (const auto &setting : server->ignored)
+        {
+            std::cout << options.server.u8string() << ": " << setting << " is no longer used and is ignored\n";
+        }
         accounts.emplace(playerStateDirectory() / "accounts.tsv");
     }
     Api api;
@@ -1258,7 +1445,8 @@ int run(const Options &options)
                     client.pendingOutput.assign(negotiation, sizeof negotiation);
                     if (server)
                     {
-                        // As on Worldgroup: the board's name, then the User-ID prompt; the splash follows login.
+                        // As on Worldgroup: the greeting with the board's name, then the User-ID prompt; the splash
+                        // follows login.
                         client.pendingOutput += telnetText(serverBanner(*server));
                         promptLogin(client);
                     }
@@ -1309,9 +1497,20 @@ int run(const Options &options)
 
             for (auto &[socketHandle, client] : clients)
             {
-                if (!client.menuLines.empty())
+                while (true)
                 {
-                    handleHostLines(host, client);
+                    if (!client.menuLines.empty())
+                    {
+                        handleHostLines(host, client);
+                    }
+                    if (client.heldInput.empty() || client.closeAfterFlush)
+                    {
+                        client.heldInput.clear();
+                        break;
+                    }
+                    const auto held = std::move(client.heldInput);
+                    client.heldInput.clear();
+                    consumeInput(api, client, held.data(), static_cast<int>(held.size()));
                 }
                 dispatchTerminalStatuses(api, client);
             }

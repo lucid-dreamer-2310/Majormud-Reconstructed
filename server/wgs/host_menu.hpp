@@ -62,20 +62,29 @@ struct GenderOption
 };
 
 // server.json: the board's name and its account rules. Like Worldgroup, the host owns accounts; the game module
-// receives an authenticated account.
+// receives an authenticated account. The defaults are Worldgroup 3.3's signup options (WGSSUP.MSG).
 struct ServerConfig
 {
         std::string name;
+        // MINUID and SGNUSZ.
         std::size_t usernameMinimum = 3;
-        std::size_t usernameMaximum = 20;
-        bool usernameLetters = true;
-        bool usernameDigits = true;
-        std::string usernameExtra = " -'.";
-        bool usernameFirstLetter = true;
-        std::size_t passwordMinimum = 4;
-        std::size_t passwordMaximum = 20;
+        std::size_t usernameMaximum = 29;
+        // DIGALW: digits in User-IDs.
+        bool usernameDigits = false;
+        // FULALW: spaces, periods, commas, hyphens and apostrophes in User-IDs.
+        bool usernamePunctuation = true;
+        // MINPWD; a Worldgroup password holds at most 9 characters (PSWSIZ).
+        std::size_t passwordMinimum = 1;
+        std::size_t passwordMaximum = 9;
+        // SAFPSW: a password may equal the User-ID or "PASSWORD".
+        bool passwordAllowEasy = false;
+        // Worldgroup's three strikes, for an unknown User-ID and for a wrong password.
         int maximumLoginAttempts = 3;
+        // ASKSEX.
+        bool askGender = true;
         std::vector<GenderOption> genders;
+        // Settings that are read but no longer used, reported at startup.
+        std::vector<std::string> ignored;
 };
 
 // The longest User-ID the game module keeps (its account key is the first 29 bytes).

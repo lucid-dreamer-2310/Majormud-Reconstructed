@@ -141,6 +141,8 @@ class GameRuntime final : public RandomSource
                 // The host authenticated the account (wccmmud_connect_account): no account prompt, and leaving
                 // character creation closes the session.
                 bool hostAccount = false;
+                // The Worldgroup User-ID as the caller typed it (account is its lower-case key).
+                std::string hostUserId;
                 // Sex recorded by the host at signup ('M' or 'F'), or 0 to ask during character creation.
                 std::uint8_t hostAccountSex = 0;
                 // The Worldgroup form editor while the character editor is open.
@@ -158,6 +160,7 @@ class GameRuntime final : public RandomSource
         };
 
         void handleLogin(Session &session, const std::string &line);
+        void beginCharacterCreation(Session &session);
         bool submitLineLocked(Session &session, std::string line);
         bool openSession(std::uint32_t sessionId, const std::string *hostAccount, std::uint8_t accountSex);
         void processCharacterBytes(Session &session);
