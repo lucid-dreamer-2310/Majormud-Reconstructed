@@ -4,39 +4,41 @@
 namespace wccmmud::no_target_cast_text
 {
 
-inline constexpr char clearLine[] = "\033[[\033[79D\033[K| \b \b \b \b]";                                   // 004859b0
-inline constexpr char failureColour[] = "\033[[\033[79D\033[K| \b \b \b \b]\033[[\033[0;36m| \b \b \b \b]"; // 004859cc
-inline constexpr char castFailed[] = "You attempt to cast %s, but fail.\r";                                 // 004859f6
-inline constexpr char roomCastFailed[] = "%s attempted to cast %s, but failed.\r";                          // 00485be0
-inline constexpr char red[] = "\033[[\033[1;31;40m| \b \b \b \b \b]";                                       // 00485c06
-inline constexpr char spellFails[] = "Your spell fails!\r";                                                 // 00485c20
-inline constexpr char powerFails[] = "Your power fails!\r";                                                 // 00485c33
-inline constexpr char protectedGuilt[] =
-    "You are overcome with a feeling of guilt and break off your attack.\r";                               // 00485c46
-inline constexpr char targetRequired[] = "You must specify a target for that spell!\r";                    // 00485c8b
-inline constexpr char noTargets[] = "Your spell has no effect in this room!\r";                            // 00485cb6
-inline constexpr char combatColour[] = "\033[[\033[79D\033[K| \b \b \b \b]\033[[\033[0;33m| \b \b \b \b]"; // 00485cde
-inline constexpr char combatEngaged[] = "*Combat Engaged*\r";                                              // 00485d08
-inline constexpr char attackEveryone[] = "%s moves to attack everyone in the room.\r";                     // 00485d1a
-inline constexpr char alreadyThisRound[] = "You have already %s this round!\r";                            // 00485d44
-inline constexpr char invokedPower[] = "invoked a power";                                                  // 00485d65
-inline constexpr char castSpell[] = "cast a spell";                                                        // 00485d75
-inline constexpr char rollDiagnostic[] = "Min/Max %d/%d -- Spell Min/Max %d/%d  (%d/%d)\r";                // 00485d82
-inline constexpr char dispelDiagnostic[] = "Removing spell %d\r";                                          // 00485db1
-inline constexpr char targetDiagnostic[] = "Looking at %s\r";                                              // 00485dc4
-inline constexpr char missingTarget[] = "XXX";                                                             // 00485dd3
-inline constexpr char abilityDiagnostic[] = "%s (%d/%d)\r";                                                // 00485dd7
-inline constexpr char noEffectOnMonster[] = "Your spell has no effect on %s.\r";                           // 00485de3
-inline constexpr char resistanceColour[] =
-    "\033[[\033[79D\033[K| \b \b \b \b]\033[[\033[1;36m| \b \b \b \b]";        // 00485e04
-inline constexpr char monsterResists[] = "The %s resists your spell!\r";       // 00485e2e
-inline constexpr char everyone[] = "everyone";                                 // 00485e4a
-inline constexpr char onlyOneInRoom[] = "You are the only one in the room!\r"; // 00485e53
-inline constexpr char resourceColour[] =
-    "\033[[\033[79D\033[K| \b \b \b \b]\033[[\033[1;31;40m| \b \b \b \b \b]";             // 00485e76
-inline constexpr char notEnoughResource[] = "You do not have enough %s.\r";               // 00485ea5
-inline constexpr char kaiResource[] = "kai to invoke that power";                         // 00485ec1
-inline constexpr char manaResource[] = "mana to cast that spell";                         // 00485eda
-inline constexpr char levelTooLow[] = "This spell is too powerful for you to control.\r"; // 00485ef2
+    inline constexpr char clearLine[] = "\033[[\033[79D\033[K| \b \b \b \b]"; // 004859b0
+    inline constexpr char failureColour[] =
+        "\033[[\033[79D\033[K| \b \b \b \b]\033[[\033[0;36m| \b \b \b \b]";            // 004859cc
+    inline constexpr char castFailed[] = "You attempt to cast %s, but fail.\r";        // 004859f6
+    inline constexpr char roomCastFailed[] = "%s attempted to cast %s, but failed.\r"; // 00485be0
+    inline constexpr char red[] = "\033[[\033[1;31;40m| \b \b \b \b \b]";              // 00485c06
+    inline constexpr char spellFails[] = "Your spell fails!\r";                        // 00485c20
+    inline constexpr char powerFails[] = "Your power fails!\r";                        // 00485c33
+    inline constexpr char protectedGuilt[] =
+        "You are overcome with a feeling of guilt and break off your attack.\r";            // 00485c46
+    inline constexpr char targetRequired[] = "You must specify a target for that spell!\r"; // 00485c8b
+    inline constexpr char noTargets[] = "Your spell has no effect in this room!\r";         // 00485cb6
+    inline constexpr char combatColour[] =
+        "\033[[\033[79D\033[K| \b \b \b \b]\033[[\033[0;33m| \b \b \b \b]";                     // 00485cde
+    inline constexpr char combatEngaged[] = "*Combat Engaged*\r";                               // 00485d08
+    inline constexpr char attackEveryone[] = "%s moves to attack everyone in the room.\r";      // 00485d1a
+    inline constexpr char alreadyThisRound[] = "You have already %s this round!\r";             // 00485d44
+    inline constexpr char invokedPower[] = "invoked a power";                                   // 00485d65
+    inline constexpr char castSpell[] = "cast a spell";                                         // 00485d75
+    inline constexpr char rollDiagnostic[] = "Min/Max %d/%d -- Spell Min/Max %d/%d  (%d/%d)\r"; // 00485d82
+    inline constexpr char dispelDiagnostic[] = "Removing spell %d\r";                           // 00485db1
+    inline constexpr char targetDiagnostic[] = "Looking at %s\r";                               // 00485dc4
+    inline constexpr char missingTarget[] = "XXX";                                              // 00485dd3
+    inline constexpr char abilityDiagnostic[] = "%s (%d/%d)\r";                                 // 00485dd7
+    inline constexpr char noEffectOnMonster[] = "Your spell has no effect on %s.\r";            // 00485de3
+    inline constexpr char resistanceColour[] =
+        "\033[[\033[79D\033[K| \b \b \b \b]\033[[\033[1;36m| \b \b \b \b]";        // 00485e04
+    inline constexpr char monsterResists[] = "The %s resists your spell!\r";       // 00485e2e
+    inline constexpr char everyone[] = "everyone";                                 // 00485e4a
+    inline constexpr char onlyOneInRoom[] = "You are the only one in the room!\r"; // 00485e53
+    inline constexpr char resourceColour[] =
+        "\033[[\033[79D\033[K| \b \b \b \b]\033[[\033[1;31;40m| \b \b \b \b \b]";             // 00485e76
+    inline constexpr char notEnoughResource[] = "You do not have enough %s.\r";               // 00485ea5
+    inline constexpr char kaiResource[] = "kai to invoke that power";                         // 00485ec1
+    inline constexpr char manaResource[] = "mana to cast that spell";                         // 00485eda
+    inline constexpr char levelTooLow[] = "This spell is too powerful for you to control.\r"; // 00485ef2
 
 } // namespace wccmmud::no_target_cast_text

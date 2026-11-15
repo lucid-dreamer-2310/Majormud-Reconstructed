@@ -6,7 +6,7 @@
 namespace wccmmud::runtime
 {
 
-std::string renderMonsterDescriptionRaw(const DatStore &data, const MonsterDefinition &definition,
-                                        std::int32_t hitPoints, MessageCache *sharedMessages = nullptr);
+    std::string renderMonsterDescriptionRaw(const DatStore &data, const MonsterDefinition &definition,
+                                            std::int32_t hitPoints, MessageCache *sharedMessages = nullptr);
 
 } // namespace wccmmud::runtime

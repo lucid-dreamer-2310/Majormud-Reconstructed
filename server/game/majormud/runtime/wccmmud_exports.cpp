@@ -9,31 +9,31 @@
 namespace
 {
 
-std::mutex gLifecycleMutex;
-std::unique_ptr<wccmmud::runtime::GameRuntime> gRuntime;
-std::string gLastError;
+    std::mutex gLifecycleMutex;
+    std::unique_ptr<wccmmud::runtime::GameRuntime> gRuntime;
+    std::string gLastError;
 
-void setError(std::string message)
-{
-    gLastError = std::move(message);
-}
+    void setError(std::string message)
+    {
+        gLastError = std::move(message);
+    }
 
-template <typename Callback> int guarded(Callback &&callback)
-{
-    try
+    template <typename Callback> int guarded(Callback &&callback)
     {
-        return callback();
+        try
+        {
+            return callback();
+        }
+        catch (const std::exception &error)
+        {
+            setError(error.what());
+        }
+        catch (...)
+        {
+            setError("unknown exception crossed a WCCMMUD entry point");
+        }
+        return 0;
     }
-    catch (const std::exception &error)
-    {
-        setError(error.what());
-    }
-    catch (...)
-    {
-        setError("unknown exception crossed a WCCMMUD entry point");
-    }
-    return 0;
-}
 
 } // namespace
 
