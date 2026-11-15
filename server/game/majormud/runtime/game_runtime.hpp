@@ -158,6 +158,7 @@ class GameRuntime final : public RandomSource
         };
 
         void handleLogin(Session &session, const std::string &line);
+        void beginCharacterCreation(Session &session);
         bool submitLineLocked(Session &session, std::string line);
         bool openSession(std::uint32_t sessionId, const std::string *hostAccount, std::uint8_t accountSex);
         void processCharacterBytes(Session &session);

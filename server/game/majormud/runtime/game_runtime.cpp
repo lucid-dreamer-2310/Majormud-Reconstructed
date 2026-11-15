@@ -1447,6 +1447,22 @@ bool isEnterChoice(const std::string &line)
 }
 } // namespace
 
+// Worldgroup records the caller's sex at account signup, and create_player (character_methods.cpp) copies that
+// account value into the new player.
+void GameRuntime::beginCharacterCreation(Session &session)
+{
+    if (session.hostAccountSex != 0)
+    {
+        // Recorded by the host at account signup.
+        session.commandState.accountSex = session.hostAccountSex;
+        session.output += "Character name: ";
+        session.state = LoginState::characterName;
+        return;
+    }
+    session.output += "Are you male, or female (M/F)? ";
+    session.state = LoginState::accountSex;
+}
+
 void GameRuntime::handleLogin(Session &session, const std::string &line)
 {
     switch (session.state)
@@ -1467,9 +1483,15 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
     case LoginState::password:
     {
         const auto found = characters_.find(session.account);
-        if (found != characters_.end())
+        const bool hasCharacter = found != characters_.end();
+        // A host account goes to the game menu with or without a character; entering the realm without one
+        // starts character creation, as the module does under Worldgroup.
+        if (hasCharacter || (session.hostAccount && world_->settings.showMainMenu))
         {
-            loadLoginCharacter(session);
+            if (hasCharacter)
+            {
+                loadLoginCharacter(session);
+            }
             if (world_->settings.showMainMenu)
             {
                 auto host = commandHost(&session, true);
@@ -1483,6 +1505,10 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
                 return;
             }
             enterRealmAfterLogin(session);
+        }
+        else if (session.hostAccount)
+        {
+            beginCharacterCreation(session);
         }
         else
         {
@@ -1510,18 +1536,7 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
             session.state = LoginState::account;
             return;
         }
-        // Worldgroup records the caller's sex at account signup, and create_player
-        // (character_methods.cpp) copies that account value into the new player.
-        if (session.hostAccountSex != 0)
-        {
-            // Recorded by the host at account signup.
-            session.commandState.accountSex = session.hostAccountSex;
-            session.output += "Character name: ";
-            session.state = LoginState::characterName;
-            return;
-        }
-        session.output += "Are you male, or female (M/F)? ";
-        session.state = LoginState::accountSex;
+        beginCharacterCreation(session);
         return;
 
     case LoginState::accountSex:
@@ -1746,6 +1761,14 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
     case LoginState::mainMenu:
     {
         auto host = commandHost(&session, true);
+        if (session.loginMainMenu && characters_.count(session.account) == 0 && isEnterChoice(line))
+        {
+            session.loginMainMenu = false;
+            session.nativeMenuFlow = false;
+            session.output += "\r\n";
+            beginCharacterCreation(session);
+            return;
+        }
         if (session.loginMainMenu && characters_.count(session.account) != 0 && isEnterChoice(line))
         {
             // Native enterGame needs WGS full-screen and account services that are not reconstructed;

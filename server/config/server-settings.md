@@ -37,8 +37,9 @@ asks only the sex question at signup.
 4. After logon or signup: the splash screen (`--splash`), then the host menu (`--menu`). With no menu, the caller goes
    straight into the game, and leaving the game ends the call.
 
-Choosing MajorMUD opens the account's character, or offers to create one. Declining, or leaving character creation,
-returns to the host menu.
+Choosing MajorMUD opens the game's own menu (Enter the Realm, Topten Adventurers and so on) when `show_main_menu` is
+on in `gameplay.ini`, or goes straight into the realm when it is off. An account without a character starts character
+creation when it enters the realm, without being asked first. Leaving character creation returns to the host menu.
 
 ## Settings
 
