@@ -5,10 +5,10 @@
 
 namespace wccmmud::runtime
 {
-class WorldRuntime;
-struct PlayerCommandHost;
+    class WorldRuntime;
+    struct PlayerCommandHost;
 
-void displayPlayerHelp(WorldRuntime &world, const std::string &line, const char *topic, PlayerCommandHost &host,
-                       std::string_view prefix = {});
+    void displayPlayerHelp(WorldRuntime &world, const std::string &line, const char *topic, PlayerCommandHost &host,
+                           std::string_view prefix = {});
 
 } // namespace wccmmud::runtime

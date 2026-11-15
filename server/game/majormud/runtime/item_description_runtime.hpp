@@ -7,6 +7,6 @@
 namespace wccmmud::runtime
 {
 
-std::string renderItemDescriptionRaw(const DatStore &data, const ItemDefinition &item);
+    std::string renderItemDescriptionRaw(const DatStore &data, const ItemDefinition &item);
 
 } // namespace wccmmud::runtime

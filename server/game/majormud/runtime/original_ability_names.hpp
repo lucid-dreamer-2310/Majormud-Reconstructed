@@ -8,12 +8,12 @@
 
 namespace wccmmud::runtime
 {
-inline const char *originalAbilityName(std::uint16_t ability)
-{
-    if (ability >= originalAbilityNames.size())
+    inline const char *originalAbilityName(std::uint16_t ability)
     {
-        throw NativeDependencyError("Ability name index exceeds the stock DLL table");
+        if (ability >= originalAbilityNames.size())
+        {
+            throw NativeDependencyError("Ability name index exceeds the stock DLL table");
+        }
+        return originalAbilityNames[ability].data();
     }
-    return originalAbilityNames[ability].data();
-}
 } // namespace wccmmud::runtime

@@ -11,6 +11,10 @@ ContinuationIndentWidth: 4
 ColumnLimit: 120
 BreakBeforeBraces: Allman
 IndentAccessModifiers: true
+# Everything inside a namespace, nested namespaces included, is indented one level.
+NamespaceIndentation: All
+# One empty line between function, method, class and enum definitions.
+SeparateDefinitionBlocks: Always
 AllowShortBlocksOnASingleLine: Never
 AllowShortFunctionsOnASingleLine: None
 AllowShortIfStatementsOnASingleLine: Never

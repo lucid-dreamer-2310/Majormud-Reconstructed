@@ -35,6 +35,7 @@ extern "C"
         WCCMMUD_TERMINAL_INJECT_STATUS = 2,
         WCCMMUD_TERMINAL_CLEAR_INPUT = 3
     };
+
     typedef int(WCCMMUD_CALL *wccmmud_terminal_control_handler)(void *context, uint32_t session_id, uint32_t operation,
                                                                 int32_t value);
     WCCMMUD_API int WCCMMUD_CALL wccmmud_set_terminal_control_handler(wccmmud_terminal_control_handler handler,
@@ -49,6 +50,7 @@ extern "C"
     // initialize. The standalone host implements LOCAL CAPTURE, not external mail.
     typedef int32_t(WCCMMUD_CALL *wccmmud_simple_mail_handler)(void *context, uint8_t *header, uint32_t header_size,
                                                                const char *body, const char *attachment);
+
     typedef struct WccmmudMailService
     {
             uint32_t structure_size;
@@ -58,6 +60,7 @@ extern "C"
             const char *copy_recipient; // Copied; NULL disables the native copy branch.
             uint32_t copy_suppressed;
     } WccmmudMailService;
+
     WCCMMUD_API int WCCMMUD_CALL wccmmud_set_mail_service(const WccmmudMailService *service);
     typedef int(WCCMMUD_CALL *wccmmud_set_mail_service_fn)(const WccmmudMailService *);
 
