@@ -38,8 +38,11 @@ asks only the sex question at signup.
    straight into the game, and leaving the game ends the call.
 
 Choosing MajorMUD opens the game's own menu (Enter the Realm, Topten Adventurers and so on) when `show_main_menu` is
-on in `gameplay.ini`, or goes straight into the realm when it is off. An account without a character starts character
-creation when it enters the realm, without being asked first. Leaving character creation returns to the host menu.
+on in `gameplay.ini`, or enters the realm at once when it is off. An account without a character then follows the
+original module: the race list, the class list, the lawful question and the character editor, with the User-ID (cut to
+10 characters) as the given name. Name validation refuses a name that is taken or is a monster's, and asks for a new
+one; X there, or EXIT in the editor, leaves creation. An `ask` gender answer (Other) is asked male or female first,
+because the game records the account's sex in the new character.
 
 ## Settings
 

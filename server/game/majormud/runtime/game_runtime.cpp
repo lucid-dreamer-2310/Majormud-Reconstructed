@@ -140,6 +140,9 @@ std::uint32_t characterPointsUsed(const RaceDefinition &race, const std::array<s
     return total;
 }
 
+// Name-validation polls per host update (the host updates about 20 times a second).
+constexpr int kNameValidationCyclesPerUpdate = 100;
+
 void uppercaseFirst(std::string &value)
 {
     if (!value.empty())
@@ -819,7 +822,10 @@ bool GameRuntime::openSession(std::uint32_t sessionId, const std::string *hostAc
     {
         session.hostAccount = true;
         session.hostAccountSex = accountSex;
-        session.account = lowercase(hostAccount->substr(0, 29));
+        session.hostUserId = hostAccount->substr(0, 29);
+        // create_player copies the account's sex (uacoff +0xd5) into the new player.
+        session.commandState.accountSex = accountSex;
+        session.account = lowercase(session.hostUserId);
         session.commandState.userAlias = session.account;
         session.commandState.userDailyValue = 0;
         session.state = LoginState::password;
@@ -1164,7 +1170,15 @@ void GameRuntime::pollGameSessions()
         {
             try
             {
-                pollNameValidation(session);
+                // Worldgroup runs each poll routine once per system cycle, many times between the host's updates
+                // here: the original checks a new name against the whole player and monster tables in a moment.
+                for (int cycle = 0;
+                     cycle < kNameValidationCyclesPerUpdate && session.state == LoginState::validatingName &&
+                     session.commandState.host.pollingCallbackAt48 != 0;
+                     ++cycle)
+                {
+                    pollNameValidation(session);
+                }
             }
             catch (const NativeDependencyError &error)
             {
@@ -1508,7 +1522,13 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
         }
         else if (session.hostAccount)
         {
-            beginCharacterCreation(session);
+            // Without the module menu, enter the realm at once: the original E with no character (create_player,
+            // then the race and class lists, the editor and name validation).
+            session.state = LoginState::mainMenu;
+            session.nativeMenuFlow = true;
+            session.loginMainMenu = true;
+            session.commandState.host.substateAt1C = 0x38;
+            handleLogin(session, "E");
         }
         else
         {
@@ -1548,6 +1568,13 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
             return;
         }
         session.commandState.accountSex = static_cast<std::uint8_t>(answer);
+        if (session.hostAccount)
+        {
+            // The board's answer had no game sex: now take the original E.
+            session.state = LoginState::mainMenu;
+            handleLogin(session, "E");
+            return;
+        }
         session.output += "Character name: ";
         session.state = LoginState::characterName;
         return;
@@ -1760,15 +1787,16 @@ void GameRuntime::handleLogin(Session &session, const std::string &line)
 
     case LoginState::mainMenu:
     {
-        auto host = commandHost(&session, true);
-        if (session.loginMainMenu && characters_.count(session.account) == 0 && isEnterChoice(line))
+        if (session.loginMainMenu && session.hostAccount && session.commandState.accountSex == 0 &&
+            characters_.count(session.account) == 0 && isEnterChoice(line))
         {
-            session.loginMainMenu = false;
-            session.nativeMenuFlow = false;
-            session.output += "\r\n";
-            beginCharacterCreation(session);
+            // Worldgroup records male or female at signup, and create_player copies it. A board answer without a
+            // game sex (genders[].game_sex "ask") is asked once here.
+            session.output += "\r\nAre you male, or female (M/F)? ";
+            session.state = LoginState::accountSex;
             return;
         }
+        auto host = commandHost(&session, true);
         if (session.loginMainMenu && characters_.count(session.account) != 0 && isEnterChoice(line))
         {
             // Native enterGame needs WGS full-screen and account services that are not reconstructed;
@@ -1972,7 +2000,11 @@ void GameRuntime::enterRealmAfterLogin(Session &session)
     // Full native account/key/capacity/FSD entry remains unbound here.
     session.character->native.flagsAt700 |= 0x2000u;
     session.commandState.customStatline = session.character->customStatline;
-    session.output += "\r\nWelcome back, " + session.character->name + ".\r\n";
+    if (!session.hostAccount)
+    {
+        // The original goes from E to the sysop bulletin and the room, without a greeting.
+        session.output += "\r\nWelcome back, " + session.character->name + ".\r\n";
+    }
     // 00406f00..00406f3e: mode is a BYTE, tournament marker a WORD.
     if (world_->settings.combatRoomPolicy == 2)
     {
@@ -3019,6 +3051,14 @@ PlayerCommandHost GameRuntime::commandHost(Session *sender, bool preserveSenderN
     host.editCharacterStats = [this, peers](int user, bool creating)
     {
         auto &session = *peers.at(user);
+        if (creating && session.hostAccount && session.character && !session.hostUserId.empty())
+        {
+            // create_player copies the Worldgroup User-ID as the caller typed it; the host keys accounts in
+            // lower case, so give the new record the User-ID's own case.
+            auto &player = session.character->native;
+            copyPlayerName(player.bbsName, session.hostUserId);
+            copyPlayerName(player.name, session.hostUserId.substr(0, 10));
+        }
         applyNative(session);
         openStatEditor(session, creating);
     };
