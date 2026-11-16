@@ -38,6 +38,8 @@ continues in the separate MajorMUD repository.
 See [REBUILD_AND_RELEASE.md](REBUILD_AND_RELEASE.md) for Windows, Linux, Docker
 and macOS build instructions, packaging, and release workflow details.
 
+The C++ layout and naming rules are in [CODING-STANDARD.md](CODING-STANDARD.md).
+
 ## Repository layout
 
 - `server/game/majormud/native/` — reconstructed game methods.
